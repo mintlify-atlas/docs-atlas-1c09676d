@@ -1,0 +1,70 @@
+---
+title: "Bae: Bridge your agents to messaging apps"
+description: "Bae connects CLI coding agents running on your machine to Telegram, Slack, WeChat, and Email — no tunnels, no extra API keys, just your existing setup."
+---
+
+Bae is a lightweight daemon that bridges your messaging apps to CLI coding agents like Claude Code, Codex, and OpenCode. Install it on your machine, connect a messaging platform, and your agent is reachable from your phone, tablet, or anywhere with internet access — while all computation stays local.
+
+## How it works
+
+Your agent keeps running on your machine. Bae sits between your messaging app and the agent, routing messages in both directions. All connections are **outbound** — Bae polls or subscribes to your messaging platform; your platform never needs to reach back to your machine.
+
+```
+Your Phone                     Your Machine
+┌─────────────┐               ┌─────────────────────────────────┐
+│  Telegram   │               │                                 │
+│  Slack      │◀── Bae ──────▶│  Claude Code / Codex / OpenCode │
+│  WeChat     │               │                                 │
+│  Email      │               │  Your files, skills, MCP tools  │
+└─────────────┘               └─────────────────────────────────┘
+```
+
+This design means Bae works behind any firewall or NAT — no ngrok, no public IP, no webhook endpoint required.
+
+### Platform connection methods
+
+| Platform | Connection | Streaming | Formatting |
+|----------|------------|-----------|------------|
+| Telegram | Long polling | Edit-in-place | HTML |
+| Slack | Socket Mode (WebSocket) | Native streaming API | Markdown |
+| WeChat | Long polling (iLink API) | No streaming | Plain text |
+| Email | WebSocket (AgentMail) | No streaming | Plain text |
+
+<Note>
+  Bae is designed for personal use — direct messages between you and your agent. Group chat support is planned for a future release.
+</Note>
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="No API keys needed" icon="key">
+    Bae uses your existing agent subscription — Claude Max, Codex, or any locally authenticated CLI agent. No separate billing or token management.
+  </Card>
+  <Card title="No tunnel required" icon="shield">
+    Every connection is outbound (long polling, Socket Mode, WebSocket). Works behind any firewall or NAT without exposing a public URL.
+  </Card>
+  <Card title="Multi-platform" icon="comments">
+    Telegram, Slack, WeChat, and Email are supported today. Discord is coming soon. All channels share the same agent and project context.
+  </Card>
+  <Card title="Conversation continuity" icon="arrows-rotate">
+    Messages in the same thread automatically resume the same agent session. Pick up mid-conversation from any device.
+  </Card>
+  <Card title="Mid-stream steering" icon="paper-plane">
+    Send follow-up messages while the agent is still working — Bae queues them and delivers them without interrupting the current turn.
+  </Card>
+  <Card title="Always on" icon="clock">
+    Daemon mode uses OS-native supervisors (launchd on macOS, systemd on Linux) for auto-restart on crash, and checks for updates every 6 hours.
+  </Card>
+  <Card title="Agent-agnostic" icon="shuffle">
+    Swap between Claude Code, Codex, OpenCode, and others without losing project context. Your workspace files, git history, and CLAUDE.md stay put.
+  </Card>
+  <Card title="File and image support" icon="paperclip">
+    Send images, PDFs, and code files via Telegram, Slack, or Email. Bae delivers them inline to the agent and saves them to your workspace.
+  </Card>
+</CardGroup>
+
+## Ready to get started?
+
+<Card title="Quick start" icon="rocket" href="/quickstart">
+  Install Bae and connect your first messaging platform in under 5 minutes.
+</Card>

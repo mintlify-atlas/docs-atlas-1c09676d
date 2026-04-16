@@ -1,0 +1,342 @@
+---
+title: "Bae CLI command reference"
+description: "Complete reference for every Bae CLI command and subcommand, including flags, examples, and expected output for workspace and channel management."
+---
+
+Bae exposes a single `bae` binary with subcommands for setup, lifecycle management, and workspace and channel configuration. Run `bae --help` at any time to see a summary, or read below for the full reference.
+
+## Quick overview
+
+```bash
+bae init                       # Guided setup wizard (start here)
+bae start -d                   # Start Bae in the background
+bae stop                       # Stop a running instance
+bae status                     # Show running/stopped
+bae logs                       # Tail daemon logs
+bae upgrade                    # Update to latest version
+```
+
+---
+
+## `bae init`
+
+**Guided setup wizard.** The fastest way to get started. `bae init` walks you through creating a workspace, adding a channel for your chosen platform, and starting Bae.
+
+```bash
+bae init
+```
+
+No flags. The wizard prompts for everything interactively and starts Bae automatically when setup completes.
+
+<Tip>
+Run `bae init` from the directory you want to use as your agent workspace. Bae will use your current working directory as the default workspace path.
+</Tip>
+
+---
+
+## `bae start`
+
+**Start the Bae process.** On startup, Bae checks for updates, verifies Claude Code is installed and authenticated, and boots all configured channels.
+
+```bash
+bae start           # Foreground — logs printed to stdout
+bae start -d        # Background daemon (recommended)
+bae start --port 8080
+```
+
+| Flag | Description |
+|------|-------------|
+| `-d`, `--daemon` | Start as a background daemon. Uses launchd (macOS), systemd (Linux), or a detached process as a fallback. |
+| `--port <number>` | Override the default HTTP port (default: `19456`). Can also be set with the `BAE_PORT` environment variable. |
+| `--_daemon-child` | Internal. Used by the daemon supervisor — do not pass manually. |
+| `--_supervised` | Internal. Used when the process is managed by launchd or systemd — do not pass manually. |
+
+**Example output (daemon mode):**
+
+```
+[bae] Checking for updates...
+[bae] Checking Claude Code...
+[bae] Verifying auth...
+Bae started (managed by launchd). Logs: ~/.bae/bae.log
+```
+
+**Example output (foreground mode):**
+
+```
+[11:04:02.123] [bae] Checking for updates...
+[11:04:02.450] [bae] Checking Claude Code...
+[11:04:02.511] [bae] Verifying auth...
+[11:04:02.890] [bae] Channel my-project on telegram (telegram) → /Users/you/my-project
+[11:04:03.100] [bae] Running — 1 workspace(s), 1 channel(s), port 19456
+[11:04:03.101] [bae] Send a message to your bot to start chatting!
+```
+
+<Warning>
+Bae will refuse to start if no channels are configured. Run `bae init` or `bae channel add` first.
+</Warning>
+
+---
+
+## `bae stop`
+
+**Stop a running Bae instance.** Sends `SIGTERM` and waits up to 5 seconds for a clean exit; sends `SIGKILL` if the process does not exit in time.
+
+```bash
+bae stop
+```
+
+No flags. If Bae is managed by launchd or systemd, `stop` unloads the service config — run `bae start -d` to reinstall and start it again.
+
+**Example output:**
+
+```
+Bae stopped.
+```
+
+---
+
+## `bae status`
+
+**Show whether Bae is running.** Prints PID, port, and supervisor type (if managed).
+
+```bash
+bae status
+```
+
+**Example output (running):**
+
+```
+Running (PID 12345, port 19456, managed by launchd)
+```
+
+**Example output (stopped):**
+
+```
+Stopped (launchd installed but not running)
+```
+
+Exit code `0` when running, `1` when stopped.
+
+---
+
+## `bae logs`
+
+**Tail the daemon log file.** Streams `~/.bae/bae.log` with timestamps in real time. Press `Ctrl+C` to stop.
+
+```bash
+bae logs
+```
+
+No flags.
+
+```
+[11:04:03.100] [bae] Running — 1 workspace(s), 1 channel(s), port 19456
+[11:04:15.221] [bae] Message received in thread t_abc123
+[11:04:16.004] [bae] Agent response streamed (342 tokens)
+```
+
+---
+
+## `bae upgrade`
+
+**Update Bae to the latest npm version.** Runs `npm update -g bae-bridge`, then restarts Bae if it is currently running.
+
+```bash
+bae upgrade
+```
+
+No flags.
+
+```
+[bae] Updating bae-bridge: 1.2.0 → 1.3.0
+[bae] Updated successfully.
+Bae restarted.
+```
+
+If already on the latest version:
+
+```
+bae 1.3.0 is already the latest version.
+```
+
+<Note>
+Auto-updates run automatically on startup and every 6 hours while Bae is running. See [Running Bae as a persistent background service](/usage/always-on) for details.
+</Note>
+
+---
+
+## `bae workspace` subcommands
+
+Manage the workspaces (project directories) that Bae exposes to agents.
+
+### `bae workspace list`
+
+List all configured workspaces with their path, executor, and channel count.
+
+```bash
+bae workspace list
+```
+
+```
+  research   /Users/you/research   claude-code  2 channels
+  api        /Users/you/api        claude-code  1 channel
+```
+
+### `bae workspace add <slug>`
+
+Add a new workspace. Prompts for a directory path and slug if not provided as flags.
+
+```bash
+bae workspace add <slug>
+bae workspace add research --path ~/research
+bae workspace add          # fully interactive
+```
+
+| Flag | Description |
+|------|-------------|
+| `--path <directory>` | Workspace directory. Defaults to the current working directory. |
+| `--name <name>` | Display name. Defaults to the slug. |
+| `--executor <type>` | Agent executor. Defaults to `claude-code`. |
+
+Slugs must be lowercase alphanumeric with hyphens, 1–32 characters (e.g., `my-project`).
+
+After the workspace is created, Bae offers to add a channel immediately.
+
+<Warning>
+For safety, the following paths are blocked: `/`, `/etc`, `/usr`, `/var`, `/System`, your home directory, and `~/.bae`. The agent gets full read/write access to the workspace directory.
+</Warning>
+
+### `bae workspace remove <slug>`
+
+Remove a workspace and all of its channels (including stored credentials).
+
+```bash
+bae workspace remove research
+bae workspace remove research --force   # skip confirmation prompt
+```
+
+| Flag | Description |
+|------|-------------|
+| `--force`, `-f` | Skip confirmation prompt. |
+
+If Bae is running, it restarts automatically after the workspace is removed.
+
+### `bae workspace set-executor`
+
+Change the agent executor for a workspace. Clears existing session history.
+
+```bash
+bae workspace set-executor <slug> <executor>
+```
+
+```bash
+bae workspace set-executor research codex   # coming soon
+```
+
+<Note>
+Multi-agent support is in active development. `claude-code` is the only fully supported executor today.
+</Note>
+
+---
+
+## `bae channel` subcommands
+
+Manage the messaging channels (Telegram, Slack, WeChat, Email) attached to workspaces.
+
+### `bae channel list`
+
+List all channels, grouped by workspace.
+
+```bash
+bae channel list
+bae channel list --workspace research   # filter by workspace
+```
+
+| Flag | Description |
+|------|-------------|
+| `--workspace <slug>` | Show only channels for the given workspace. |
+
+```
+Channels:
+
+  Workspace: research
+    telegram    chan_abc123  users: 987654321
+    slack       chan_def456  users: U0123ABCDE
+
+  Workspace: api
+    email       chan_ghi789  users: you@example.com
+```
+
+### `bae channel add <workspace>`
+
+Add a messaging channel to a workspace. Prompts for platform credentials interactively.
+
+```bash
+bae channel add <workspace-slug>
+bae channel add research --platform telegram
+bae channel add                              # fully interactive
+```
+
+| Flag | Description |
+|------|-------------|
+| `--platform <name>` | Platform to add: `telegram`, `slack`, `wechat`, or `email`. |
+| `--label <text>` | Display label for the channel. Defaults to `<workspace> on <platform>`. |
+
+The wizard validates credentials against the platform API before saving. After a channel is added, Bae restarts automatically (or offers to start if not currently running).
+
+### `bae channel remove <id>`
+
+Remove a channel and delete its stored credentials.
+
+```bash
+bae channel remove chan_abc123
+bae channel remove chan_abc123 --force   # skip confirmation
+```
+
+| Flag | Description |
+|------|-------------|
+| `--force`, `-f` | Skip confirmation prompt. |
+
+Channel IDs are shown in `bae channel list`.
+
+---
+
+## Global options
+
+| Flag | Description |
+|------|-------------|
+| `--version`, `-v` | Print the installed version and exit. |
+| `--help`, `-h` | Print the help summary and exit. |
+
+```bash
+$ bae --version
+bae 1.3.0
+
+$ bae --help
+
+  bae — Bridge your messaging apps to CLI coding agents
+
+  Usage:
+    bae init                      Guided setup wizard (start here!)
+    bae start -d                  Start Bae in the background (recommended)
+    bae start                     Start Bae in the foreground
+    bae start --port 8080         Use a custom port (default: 19456)
+    bae stop                      Stop running Bae instance
+    bae status                    Show running/stopped
+
+    bae workspace list            List workspaces
+    bae workspace add <slug>      Add a workspace
+    bae workspace remove <slug>   Remove a workspace
+    bae workspace set-executor    Change workspace executor
+
+    bae channel list              List channels
+    bae channel add <workspace>   Add a channel to a workspace
+    bae channel remove <id>       Remove a channel
+
+    bae upgrade                   Update to latest version
+    bae logs                      Tail daemon log file
+
+  Options:
+    --version        Show version
+    --help           Show this message
+```

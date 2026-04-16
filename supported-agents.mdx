@@ -1,0 +1,126 @@
+---
+title: "Supported CLI agents for Bae"
+description: "Bae works with any CLI agent that reads prompts and outputs text. Claude Code is fully supported; Codex, OpenCode, Gemini CLI, and Amp are in testing."
+---
+
+Bae is agent-agnostic — it invokes whichever CLI agent you have installed on your machine, passes your messages to it, and streams the output back to your messaging app. The agent runs with your local authentication, so no API keys or credentials flow through Bae.
+
+## Agent support matrix
+
+| Agent | Status | Notes |
+|-------|--------|-------|
+| [Claude Code](https://docs.anthropic.com/s/claude-code) | **Supported** | Full support — streaming, file editing, MCP tools |
+| [Codex](https://github.com/openai/codex) | Testing | OpenAI's CLI agent |
+| [OpenCode](https://github.com/opencode-ai/opencode) | Testing | Open-source multi-model agent |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Testing | Google's CLI agent |
+| [Amp](https://ampcode.com/) | Testing | Sourcegraph's coding agent |
+
+<Note>
+  "Testing" means the agent can be invoked by Bae but may have rough edges — output formatting, streaming behavior, or session resumption may differ from Claude Code. Feedback on testing agents is welcome via [GitHub Issues](https://github.com/neethanwu/bae/issues).
+</Note>
+
+## Installing an agent
+
+You need at least one agent installed before running `bae init`. Bae checks for Claude Code on startup and exits with a clear error message if it is not found.
+
+<Tabs>
+  <Tab title="Claude Code">
+    Claude Code is the primary supported agent. Install it from npm and authenticate with your Anthropic account (Claude Max or API):
+
+    ```bash
+    npm install -g @anthropic-ai/claude-code
+    claude auth login
+    ```
+
+    Verify the installation:
+
+    ```bash
+    claude --version
+    claude auth status
+    ```
+
+    <Tip>
+      Bae runs `claude auth status` on every startup to confirm you are authenticated before accepting any messages. If you see an auth error, run `claude auth login` again.
+    </Tip>
+  </Tab>
+  <Tab title="Codex">
+    Install OpenAI's Codex CLI from npm:
+
+    ```bash
+    npm install -g @openai/codex
+    ```
+
+    Authenticate with your OpenAI account or API key as described in the [Codex documentation](https://github.com/openai/codex).
+
+    <Warning>
+      Codex support in Bae is in testing. Session resumption and streaming may not work as expected.
+    </Warning>
+  </Tab>
+  <Tab title="OpenCode">
+    Install OpenCode from npm:
+
+    ```bash
+    npm install -g opencode-ai
+    ```
+
+    Follow the [OpenCode setup guide](https://github.com/opencode-ai/opencode) to configure your model provider.
+
+    <Warning>
+      OpenCode support in Bae is in testing. Some features may behave differently than with Claude Code.
+    </Warning>
+  </Tab>
+  <Tab title="Gemini CLI">
+    Install Gemini CLI from npm:
+
+    ```bash
+    npm install -g @google/gemini-cli
+    ```
+
+    Authenticate with your Google account as described in the [Gemini CLI documentation](https://github.com/google-gemini/gemini-cli).
+
+    <Warning>
+      Gemini CLI support in Bae is in testing.
+    </Warning>
+  </Tab>
+  <Tab title="Amp">
+    Download and install Amp from [ampcode.com](https://ampcode.com) and sign in with your Sourcegraph account.
+
+    <Warning>
+      Amp support in Bae is in testing.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## How Bae invokes agents
+
+When a message arrives from your messaging app, Bae:
+
+1. Looks up the workspace associated with that channel
+2. Spawns (or resumes) the CLI agent process in the workspace directory
+3. Passes your message as a prompt via stdin using `--input-format stream-json`
+4. Streams the agent's output back to your messaging app in real time
+
+The agent has full access to the workspace directory — your project files, `CLAUDE.md`, git history, MCP tool configuration, and anything else in the folder.
+
+<Accordion title="What is --input-format stream-json?">
+  Bae uses Claude Code's `--input-format stream-json` flag to maintain a persistent stdin process. This allows Bae to send follow-up messages mid-stream — while the agent is still working — without spawning a new process for each message. This is what enables [mid-stream steering](/introduction#key-features).
+</Accordion>
+
+## Agent-agnostic workspaces
+
+Bae separates your **workspace** (the folder and its files) from the **executor** (which agent processes it). This means you can swap agents without losing any project context:
+
+```bash
+# Coming soon — change the agent for a workspace
+bae workspace set-executor my-project codex
+```
+
+Your `CLAUDE.md`, git history, MCP tools, and project files stay exactly where they are regardless of which agent you switch to.
+
+<Note>
+  `bae workspace set-executor` is planned for a future release. Currently, Claude Code is the default and only active executor.
+</Note>
+
+## No API keys through Bae
+
+Bae never handles your API keys or model credentials. The agent authenticates directly on your machine using its own auth flow (`claude auth login`, etc.). Bae only routes the text of your messages — it has no visibility into your API keys or account credentials.

@@ -1,0 +1,175 @@
+---
+title: "Bae daemon and process supervision"
+description: "Run Bae in the background with OS-native supervision via launchd on macOS or systemd on Linux, with automatic restart and login persistence."
+---
+
+Running `bae start` keeps Bae in your terminal foreground — useful for watching logs during setup. For everyday use, `bae start -d` hands control to the best supervisor available on your OS: launchd on macOS, systemd on Linux, or a detached child process as a fallback. This page explains how each supervisor works, what files it creates, and how to stop or inspect the daemon.
+
+## Starting the daemon
+
+```bash
+bae start -d
+```
+
+Bae detects your platform, installs the appropriate supervisor config, and starts itself. The terminal is returned to you immediately.
+
+<Note>
+  `bae start -d` always reinstalls the supervisor service before starting. This ensures the config reflects the current binary path, `PATH`, and `--port` value. It is safe to run multiple times.
+</Note>
+
+## Supervisor selection
+
+<CardGroup cols={2}>
+  <Card title="macOS — launchd" icon="apple">
+    Installs a LaunchAgent plist to `~/Library/LaunchAgents/com.bae-bridge.plist`. Managed via `launchctl`.
+  </Card>
+  <Card title="Linux — systemd" icon="linux">
+    Installs a user service unit to `~/.config/systemd/user/bae.service`. Managed via `systemctl --user`.
+  </Card>
+  <Card title="Windows / fallback" icon="display">
+    Spawns a detached child process. No OS-level supervision — process does not restart on crash or after reboot.
+  </Card>
+  <Card title="Dev mode (from source)" icon="code">
+    Always uses the detached spawn fallback, regardless of OS. This avoids installing system service files pointing at a development checkout.
+  </Card>
+</CardGroup>
+
+Bae detects systemd by checking for `/run/systemd/system`. If that path does not exist (e.g. a minimal Linux container or WSL without systemd), the detached spawn fallback is used.
+
+## What the supervisor provides
+
+<Steps>
+  <Step title="Auto-restart on crash">
+    Both launchd (`KeepAlive.SuccessfulExit=false`) and systemd (`Restart=on-failure`) restart Bae automatically if it exits with a non-zero code. A clean stop (SIGTERM → exit 0) does **not** trigger a restart.
+  </Step>
+  <Step title="Starts on login">
+    The launchd LaunchAgent and systemd user service are loaded into the user session. Run `bae start -d` once; the daemon will be available to start on next login via the installed service config.
+  </Step>
+  <Step title="Survives sleep/wake on macOS">
+    launchd's `ProcessType=Background` prevents App Nap throttling. When your Mac wakes from sleep, Bae resumes normally — no intervention needed.
+  </Step>
+  <Step title="Auto-updates and restarts">
+    While running, Bae checks for a new `bae-bridge` version every 6 hours. When found, it installs the update and exits with code 75 (`EX_TEMPFAIL`), which triggers the supervisor to restart the process with the updated binary. Disable this with `BAE_NO_AUTO_UPDATE=1`. See [Environment variables](/configuration/environment).
+  </Step>
+</Steps>
+
+## Supervisor config files
+
+<Tabs>
+  <Tab title="macOS (launchd)">
+    **Plist path:** `~/Library/LaunchAgents/com.bae-bridge.plist`
+
+    Bae generates the plist at install time, embedding the resolved path to the `bae` binary and the active `PATH` (so nvm, fnm, and Homebrew paths are captured). An example plist:
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+      "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+      <key>Label</key>
+      <string>com.bae-bridge</string>
+
+      <key>ProgramArguments</key>
+      <array>
+        <string>/usr/local/bin/bae</string>
+        <string>start</string>
+        <string>--_supervised</string>
+      </array>
+
+      <key>KeepAlive</key>
+      <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+      </dict>
+
+      <key>ProcessType</key>
+      <string>Background</string>
+
+      <key>StandardOutPath</key>
+      <string>/Users/you/.bae/bae.log</string>
+
+      <key>StandardErrorPath</key>
+      <string>/Users/you/.bae/bae.log</string>
+    </dict>
+    </plist>
+    ```
+
+    Key settings:
+    - `KeepAlive.SuccessfulExit=false` — restarts on crash, not on clean stop
+    - `ProcessType=Background` — prevents App Nap throttling
+    - `RunAtLoad=false` — only starts when `bae start -d` is run (not automatically at login)
+    - `ThrottleInterval=10` — minimum 10 seconds between restart attempts
+    - `ExitTimeOut=10` — launchd sends SIGKILL after 10 seconds if SIGTERM doesn't stop the process
+  </Tab>
+  <Tab title="Linux (systemd)">
+    **Unit path:** `~/.config/systemd/user/bae.service`
+
+    ```ini
+    [Unit]
+    Description=Bae Bridge
+    After=network-online.target
+    Wants=network-online.target
+
+    [Service]
+    Type=simple
+    ExecStart=/usr/local/bin/bae start --_supervised
+    WorkingDirectory=/home/you
+    Restart=on-failure
+    RestartSec=5
+    Environment=HOME=/home/you
+    Environment=PATH=/usr/local/bin:/usr/bin:/bin
+    TimeoutStopSec=10
+    SyslogIdentifier=bae
+
+    [Install]
+    WantedBy=default.target
+    ```
+
+    Key settings:
+    - `Restart=on-failure` — restarts on non-zero exit, not on clean stop
+    - `RestartSec=5` — waits 5 seconds before restarting
+    - `TimeoutStopSec=10` — sends SIGKILL after 10 seconds if SIGTERM doesn't stop the process
+    - `After=network-online.target` — waits for network before starting
+  </Tab>
+</Tabs>
+
+## Runtime files
+
+| File | Contents |
+|---|---|
+| `~/.bae/bae.pid` | `PID:PORT` of the running daemon (e.g. `12345:19456`). Written by Bae at startup, deleted on clean shutdown. |
+| `~/.bae/bae.log` | Timestamped log output in `[HH:mm:ss.SSS]` format. All stdout and stderr from the daemon is written here. |
+
+## Monitoring the daemon
+
+```bash
+bae status     # Check if running, shows PID, port, and supervisor
+bae logs       # Tail ~/.bae/bae.log in real time (Ctrl+C to stop)
+```
+
+`bae status` performs a two-step check: it reads the PID from `~/.bae/bae.pid`, confirms the process is alive, then hits the health endpoint at `http://127.0.0.1:<port>/health`. Example output:
+
+```
+Running (PID 12345, port 19456, managed by launchd)
+```
+
+If the health check fails but the process is alive, you'll see:
+
+```
+Running (PID 12345, managed by launchd) — health check failed
+```
+
+## Stopping the daemon
+
+```bash
+bae stop
+```
+
+On macOS and Linux, `bae stop` unloads the supervisor service (launchctl bootout / systemctl stop) and deletes the config file. This ensures `KeepAlive` / `Restart=on-failure` does not bring the daemon back. The daemon receives SIGTERM and has up to 10 seconds to shut down cleanly before SIGKILL is sent.
+
+If no supervisor is installed (spawn fallback or legacy daemon), `bae stop` reads the PID from `~/.bae/bae.pid` and sends SIGTERM directly, falling back to SIGKILL after 5 seconds.
+
+<Tip>
+  Because `bae stop` removes the supervisor config, run `bae start -d` (not just `launchctl start` or `systemctl --user start`) to bring the daemon back up. This reinstalls the config and ensures it is up to date.
+</Tip>

@@ -1,0 +1,103 @@
+---
+title: "Connect Telegram to your coding agent"
+description: "Set up a Telegram bot with BotFather, paste the token into Bae, and message your agent directly from your phone in under 5 minutes."
+---
+
+Telegram is the fastest way to get started with Bae. You create a bot with BotFather, hand the token to Bae, and your agent is immediately reachable from any device where you use Telegram.
+
+## Prerequisites
+
+- A Telegram account
+- A bot token from [@BotFather](https://t.me/BotFather)
+- Your numeric Telegram user ID (from [@userinfobot](https://t.me/userinfobot))
+
+## Set up Telegram
+
+<Steps>
+  <Step title="Create a bot with BotFather">
+    Open Telegram and message [@BotFather](https://t.me/BotFather). Send the command `/newbot` and follow the prompts — you'll pick a display name and a username ending in `bot`.
+
+    BotFather replies with your bot token. Copy it and keep it somewhere safe.
+
+    ```
+    Use this token to access the HTTP API:
+    1234567890:ABCDefGhIJKlmNoPQRsTUVwxyZ
+    ```
+  </Step>
+  <Step title="Find your Telegram user ID">
+    Message [@userinfobot](https://t.me/userinfobot) — it replies immediately with your numeric user ID.
+
+    ```
+    Id: 123456789
+    First: Your
+    Last: Name
+    ```
+
+    You'll paste this into Bae as your allowed user ID so only your messages reach the agent.
+  </Step>
+  <Step title="Run bae init and select Telegram">
+    In your project folder, run the setup wizard:
+
+    ```bash
+    bae init
+    ```
+
+    Select **Telegram** from the platform list, then paste your bot token and your user ID when prompted. Bae starts automatically when setup completes.
+  </Step>
+</Steps>
+
+## Add Telegram to an existing setup
+
+If Bae is already running with another platform, add Telegram without interrupting anything:
+
+```bash
+bae channel add --platform telegram
+```
+
+Bae auto-detects your workspace and restarts with the new channel active. All channels share the same agent and project context.
+
+## Connection details
+
+<CardGroup cols={2}>
+  <Card title="Long polling" icon="arrows-rotate">
+    Bae polls Telegram's servers for new messages. All connections are outbound — no public URL, webhook, or tunnel required.
+  </Card>
+  <Card title="Streaming via edit-in-place" icon="bolt">
+    Responses stream in real time by editing the same message as the agent writes. No "(edited)" noise in the conversation.
+  </Card>
+  <Card title="HTML formatting" icon="code">
+    Agent output is formatted as HTML — bold, code blocks, and links render natively in Telegram.
+  </Card>
+  <Card title="File and image support" icon="paperclip">
+    Send images, PDFs, and code files in a Telegram message. Bae downloads them and passes them inline to the agent.
+  </Card>
+</CardGroup>
+
+| Property | Value |
+|----------|-------|
+| Connection | Long polling (outbound) |
+| Streaming | Edit-in-place (fallback stream) |
+| Formatting | HTML |
+| Message size limit | Soft 2,000 chars · Hard 2,500 chars |
+
+## Allowed users
+
+When you run `bae init`, you provide your Telegram user ID as the list of allowed users. Only messages from those IDs are forwarded to the agent — anyone else is silently ignored.
+
+To update allowed users, remove and re-add the channel:
+
+```bash
+bae channel list                    # find the channel ID
+bae channel remove <channel-id>     # remove the old channel
+bae channel add --platform telegram # re-add with updated user IDs
+```
+
+<Note>
+  Access control is per-channel. You can give different people access to different Bae channels even within the same workspace.
+</Note>
+
+## Limitations
+
+<Warning>
+  Bae currently supports direct messages only. Group chat and channel support is planned for a future release.
+</Warning>

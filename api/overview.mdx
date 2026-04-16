@@ -1,0 +1,174 @@
+---
+title: "Bae public TypeScript API overview"
+description: "Embed Bae's bridge and channel functionality directly in your own Node.js projects using the public TypeScript API exported from bae-bridge."
+---
+
+Bae exports a public TypeScript API so you can embed its bridge and channel functionality in your own applications — no CLI required. You get full control over the `Store`, channels, and agent execution while Bae handles the platform adapters, session management, and message streaming.
+
+## Installation
+
+```bash
+npm install bae-bridge
+```
+
+<Note>
+Bae requires **Node.js >= 20.0.0**. The package ships as ESM only (`"type": "module"`).
+</Note>
+
+## Import path
+
+```ts
+import {
+  createBridge,
+  createChannel,
+  ClaudeCodeExecutor,
+  SessionManager,
+  Store,
+} from "bae-bridge";
+```
+
+## All exports
+
+<ResponseField name="createBridge" type="function">
+  Async factory that wires a `Store` to a `SessionManager` and returns a `BridgeHandle`. This is the central orchestrator that routes incoming messages to the correct agent process. See [createBridge](/api/bridge).
+</ResponseField>
+
+<ResponseField name="BridgeConfig" type="interface">
+  Configuration object accepted by `createBridge`. Contains a single `store` field.
+</ResponseField>
+
+<ResponseField name="BridgeHandle" type="interface">
+  Handle returned by `createBridge`. Exposes `handleMessage()` and `shutdown()`.
+</ResponseField>
+
+<ResponseField name="createChannel" type="function">
+  Synchronous factory that creates and returns a platform channel adapter (`ChannelHandle`) for Telegram, Slack, WeChat, or Email. See [createChannel](/api/channel).
+</ResponseField>
+
+<ResponseField name="CreateChannelOptions" type="interface">
+  Options accepted by `createChannel`: platform, credentials, channelId, and an `onMessage` callback.
+</ResponseField>
+
+<ResponseField name="ChannelHandle" type="interface (re-exported as PlatformChannelHandle)">
+  Runtime handle for a connected channel. Exposes `start()` and `stop()`.
+</ResponseField>
+
+<ResponseField name="ClaudeCodeExecutor" type="class">
+  Concrete `Executor` implementation that spawns `claude -p` as a persistent subprocess with stdin steering. See [ClaudeCodeExecutor](/api/executor).
+</ResponseField>
+
+<ResponseField name="Executor" type="interface">
+  Contract for agent executors. A single `execute(options)` method returns an `ExecuteResult`.
+</ResponseField>
+
+<ResponseField name="ExecuteOptions" type="interface">
+  Options for `Executor.execute()`: prompt, attachments, cwd, optional resume session ID, and timeout.
+</ResponseField>
+
+<ResponseField name="ExecuteResult" type="interface">
+  Return value of `Executor.execute()`: an async event stream, a session ID promise, `kill()`, and optional `send()` / `interrupt()`.
+</ResponseField>
+
+<ResponseField name="PlatformConfig" type="interface">
+  Per-platform message-splitting thresholds (`splitSoft`, `splitHard`) passed into `handleMessage`.
+</ResponseField>
+
+<ResponseField name="PlatformThread" type="interface (re-exported as PlatformChannelHandle from platform/types)">
+  Platform-agnostic conversation thread abstraction. Exposes `post()`, `postStream()`, `startTyping()`, and optional `flush()` / `discard()`.
+</ResponseField>
+
+<ResponseField name="SessionManager" type="class">
+  Manages in-memory handles to active agent processes and persists session state via a `Store`. See [SessionManager](/api/session).
+</ResponseField>
+
+<ResponseField name="Store" type="class">
+  SQLite-backed persistence layer for workspaces, channels, and sessions. See [Store](/api/session).
+</ResponseField>
+
+<ResponseField name="Workspace" type="interface">
+  Domain object representing a workspace: id, name, path, executor type, and timestamps.
+</ResponseField>
+
+<ResponseField name="Channel" type="interface">
+  Domain object representing a platform channel: id, workspaceId, platform, allowedUsers, and timestamps.
+</ResponseField>
+
+<ResponseField name="Session" type="interface">
+  Domain object tracking an active conversation: channelId, conversationId, agentSessionId, and status.
+</ResponseField>
+
+<ResponseField name="Platform" type="type">
+  Union type: `"telegram" | "slack" | "wechat" | "email"`.
+</ResponseField>
+
+<ResponseField name="ExecutorType" type="type">
+  Union type: `"claude-code"`.
+</ResponseField>
+
+## Minimal working example
+
+<CodeGroup>
+
+```ts Minimal bridge setup
+import { createBridge, createChannel, Store } from "bae-bridge";
+
+// 1. Open the persistent SQLite store
+const store = new Store(); // defaults to ~/.bae/bae.db
+await store.waitReady();
+
+// 2. Provision a workspace and channel (one-time setup)
+const workspace = store.createWorkspace({
+  id: "my-project",
+  name: "My Project",
+  path: "/home/user/projects/my-project",
+});
+
+const channel = store.createChannel({
+  workspaceId: workspace.id,
+  platform: "telegram",
+  allowedUsers: ["123456789"], // Telegram user IDs
+});
+
+// 3. Start the bridge
+const bridge = await createBridge({ store });
+
+// 4. Connect the Telegram channel adapter
+const handle = createChannel({
+  platform: "telegram",
+  credentials: { TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN! },
+  channelId: channel.id,
+  onMessage: (thread, userId, text, attachments) =>
+    bridge.handleMessage(thread, userId, text, channel.id, {
+      splitSoft: 3500,
+      splitHard: 4000,
+    }, attachments),
+});
+
+await handle.start();
+console.log("Bot is running. Press Ctrl+C to stop.");
+
+process.on("SIGINT", async () => {
+  await handle.stop();
+  await bridge.shutdown();
+  process.exit(0);
+});
+```
+
+</CodeGroup>
+
+## Learn more
+
+<CardGroup cols={2}>
+  <Card title="createBridge" icon="bridge" href="/api/bridge">
+    Orchestrate agents and channels with the central bridge.
+  </Card>
+  <Card title="createChannel" icon="plug" href="/api/channel">
+    Connect Telegram, Slack, WeChat, or Email.
+  </Card>
+  <Card title="Executor interface" icon="terminal" href="/api/executor">
+    Run Claude Code agents programmatically.
+  </Card>
+  <Card title="SessionManager & Store" icon="database" href="/api/session">
+    Manage session state and persistence.
+  </Card>
+</CardGroup>

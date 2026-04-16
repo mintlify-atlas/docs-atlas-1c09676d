@@ -1,0 +1,113 @@
+---
+title: "Connect Slack to your coding agent"
+description: "Create a Slack app from a manifest, enable Socket Mode, and message your agent inside your existing workspace — no public URL needed."
+---
+
+Bae connects to Slack over Socket Mode, an outbound WebSocket that requires no public URL or tunnel. You create a Slack app, install it to your workspace, and DM your agent just like any other Slack bot.
+
+## Prerequisites
+
+- A Slack workspace where you can create apps (admin, or a workspace that allows members to install apps)
+- Two tokens from the Slack app dashboard: a **bot token** (`xoxb-…`) and an **app-level token** (`xapp-…`)
+
+## Set up Slack
+
+<Steps>
+  <Step title="Create a Slack app from a manifest">
+    Go to [api.slack.com/apps](https://api.slack.com/apps) and click **Create New App** → **From a manifest**.
+
+    Select your workspace, then paste the manifest. Run the following command to copy the manifest to your clipboard automatically:
+
+    ```bash
+    bae channel add --platform slack
+    ```
+
+    Bae outputs the manifest and copies it to your clipboard. Paste it into the Slack app creation flow and click **Next** → **Create**.
+  </Step>
+  <Step title="Generate an app-level token">
+    In your new app's settings, go to **Basic Information** → **App-Level Tokens** and click **Generate Token and Scopes**.
+
+    Give it a name (e.g., `bae-socket`), add the `connections:write` scope, and click **Generate**. Copy the token — it starts with `xapp-`.
+  </Step>
+  <Step title="Install the app to your workspace">
+    Go to **Install App** in the sidebar and click **Install to Workspace**. Confirm the permissions.
+
+    After installing, copy the **Bot User OAuth Token** from the same page. It starts with `xoxb-`.
+  </Step>
+  <Step title="Run bae init and paste both tokens">
+    In your project folder, run the setup wizard:
+
+    ```bash
+    bae init
+    ```
+
+    Select **Slack**, then paste your bot token (`xoxb-…`) and your app-level token (`xapp-…`) when prompted. Bae starts automatically when setup completes.
+  </Step>
+  <Step title="Find your Slack user ID and add it as an allowed user">
+    Click your profile picture in Slack, open the **⋯** menu, and select **Copy member ID**. It looks like `U012AB3CD`.
+
+    Paste this into Bae when prompted for allowed users, so only your messages reach the agent.
+  </Step>
+</Steps>
+
+## Add Slack to an existing setup
+
+If Bae is already running, add Slack without restarting anything:
+
+```bash
+bae channel add --platform slack
+```
+
+Bae auto-detects your workspace and restarts with the new channel active.
+
+## Connection details
+
+<CardGroup cols={2}>
+  <Card title="Socket Mode" icon="plug">
+    Slack communicates over an outbound WebSocket (Socket Mode). No public URL, ngrok tunnel, or webhook endpoint required.
+  </Card>
+  <Card title="Native streaming API" icon="bolt">
+    Bae uses Slack's `chatStream` API for real-time responses — text appears word-by-word with no "(edited)" indicator.
+  </Card>
+  <Card title="Markdown formatting" icon="text">
+    Agent output is formatted as Slack Markdown — bold, code blocks, and inline code render natively.
+  </Card>
+  <Card title="File and image support" icon="paperclip">
+    Attach images, PDFs, or code files in a DM. Bae downloads them via Slack's `url_private` endpoint and passes them to the agent (max 10 MB per file, 20 MB total).
+  </Card>
+</CardGroup>
+
+| Property | Value |
+|----------|-------|
+| Connection | Socket Mode (outbound WebSocket) |
+| Streaming | Native `chatStream` API |
+| Formatting | Slack Markdown |
+| Message size limit | Soft 10,000 chars · Hard 12,000 chars |
+
+## Chat commands
+
+In Slack, `/new` is available as a slash command (in addition to typing `/new` as a regular message). It starts a fresh agent session and clears the conversation context.
+
+```
+/new
+```
+
+<Tip>
+  Slash commands in Slack require the `commands` scope to be listed in your app manifest. Bae's auto-generated manifest includes this scope automatically.
+</Tip>
+
+## Allowed users
+
+When you run `bae init`, you provide your Slack member ID as the list of allowed users. Only messages from those IDs are forwarded to the agent.
+
+To update allowed users, remove and re-add the channel:
+
+```bash
+bae channel list                 # find the channel ID
+bae channel remove <channel-id>  # remove the old channel
+bae channel add --platform slack # re-add with updated user IDs
+```
+
+<Note>
+  Bae currently supports direct messages only. Group channel and Slack Connect support is planned for a future release.
+</Note>

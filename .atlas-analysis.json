@@ -1,0 +1,99 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Bae",
+  "projectDescription": "Bae is a CLI bridge that connects IM apps (Telegram, Slack, WeChat, Email) to CLI coding agents (Claude Code, Codex, OpenCode) running on your always-on machine.",
+  "theme": "palm",
+  "primaryColor": "#848c8e",
+  "lightColor": "#11161e",
+  "darkColor": "#cfd0d2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "supported-agents"
+            ]
+          },
+          {
+            "group": "Platform Setup",
+            "pages": [
+              "platforms/telegram",
+              "platforms/slack",
+              "platforms/wechat",
+              "platforms/email"
+            ]
+          },
+          {
+            "group": "Usage",
+            "pages": [
+              "usage/commands",
+              "usage/chat-commands",
+              "usage/multi-workspace",
+              "usage/always-on"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/environment",
+              "configuration/credentials",
+              "configuration/daemon"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Public API",
+            "pages": [
+              "api/overview",
+              "api/bridge",
+              "api/channel",
+              "api/executor",
+              "api/session"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "No API keys needed — uses existing agent subscription (Claude Max, etc.)",
+    "No tunnel or public URL — all connections are outbound (long polling, Socket Mode, WebSocket)",
+    "Multi-platform — Telegram, Slack, WeChat, and Email support",
+    "Conversation continuity — messages in the same thread share agent context",
+    "Mid-stream steering — send messages while the agent is working",
+    "Daemon mode with OS-native supervisor (launchd/systemd) for always-on operation",
+    "Auto-updates — checks for new versions on startup and every 6 hours",
+    "Multi-workspace — manage multiple projects from one Bae instance",
+    "Inbound file and image support across Telegram, Slack, and Email"
+  ],
+  "publicApiSurface": [
+    "createBridge(config: BridgeConfig): Promise<BridgeHandle>",
+    "createChannel(options: CreateChannelOptions): ChannelHandle",
+    "ClaudeCodeExecutor",
+    "SessionManager",
+    "Store",
+    "BridgeConfig",
+    "BridgeHandle",
+    "ChannelHandle",
+    "CreateChannelOptions",
+    "ExecuteOptions",
+    "ExecuteResult",
+    "Executor",
+    "PlatformConfig",
+    "PlatformThread",
+    "Channel",
+    "Workspace",
+    "Session",
+    "Platform",
+    "ExecutorType"
+  ]
+}

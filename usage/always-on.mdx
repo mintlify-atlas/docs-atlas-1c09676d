@@ -1,0 +1,214 @@
+---
+title: "Running Bae as a persistent background service"
+description: "How to run Bae as a daemon, configure OS-native supervision with launchd or systemd, manage auto-updates, check status, and view logs."
+---
+
+Bae is designed to run continuously without babysitting. Start it once in daemon mode and it will restart itself on crash, survive sleep/wake cycles on macOS, and keep itself up to date — all without manual intervention.
+
+---
+
+## Daemon mode
+
+```bash
+bae start -d
+```
+
+The `-d` flag is the recommended way to run Bae in production. It hands off the process to the best available supervisor for your operating system and returns immediately.
+
+```
+[bae] Checking for updates...
+[bae] Checking Claude Code...
+[bae] Verifying auth...
+Bae started (managed by launchd). Logs: ~/.bae/bae.log
+```
+
+To start in the foreground instead (useful for debugging):
+
+```bash
+bae start
+```
+
+Foreground mode prints timestamped logs directly to your terminal. Press `Ctrl+C` to stop.
+
+---
+
+## OS-native supervision
+
+When you run `bae start -d`, Bae automatically installs and starts an OS-native supervisor service. No manual configuration required.
+
+<Tabs>
+  <Tab title="macOS (launchd)">
+    Bae installs a LaunchAgent plist at `~/Library/LaunchAgents/ai.bae.bae.plist`.
+
+    **What launchd provides:**
+
+    - Auto-restart if Bae crashes
+    - Restart after macOS wakes from sleep
+    - Runs as your user (not root)
+    - Persistent across reboots (does not auto-start on login by default)
+
+    Bae starts immediately when you run `bae start -d`. To stop it and remove the service:
+
+    ```bash
+    bae stop
+    ```
+
+    To reinstall the service (e.g. after a port change):
+
+    ```bash
+    bae stop
+    bae start -d
+    ```
+  </Tab>
+  <Tab title="Linux (systemd)">
+    On Linux systems with systemd, Bae installs a user service unit at `~/.config/systemd/user/bae.service`.
+
+    **What systemd provides:**
+
+    - Auto-restart on crash (`Restart=on-failure`)
+    - Runs as your user (not root)
+
+    Bae starts immediately when you run `bae start -d`. To stop:
+
+    ```bash
+    bae stop
+    ```
+  </Tab>
+  <Tab title="Fallback (detached process)">
+    On Windows, on Linux without systemd, or when running from source, Bae falls back to a detached child process.
+
+    The detached process:
+    - Keeps running after the terminal closes
+    - Does **not** auto-restart on crash
+    - Does **not** persist across reboots
+
+    Use the launchd or systemd modes for production-grade reliability.
+  </Tab>
+</Tabs>
+
+---
+
+## Auto-updates
+
+Bae keeps itself current automatically.
+
+<CardGroup cols={2}>
+  <Card title="On startup" icon="rocket">
+    Every time `bae start` is called, Bae checks npm for a newer version of `bae-bridge`. If one is found, it installs the update before booting.
+  </Card>
+  <Card title="Every 6 hours" icon="clock">
+    While Bae is running, it checks npm every 6 hours. If an update is available, it installs it, shuts down gracefully, and restarts via the supervisor.
+  </Card>
+</CardGroup>
+
+The update process is seamless — active agent sessions are finished before the restart.
+
+### Opt out of auto-updates
+
+Set `BAE_NO_AUTO_UPDATE=1` in your environment or in `~/.bae/.env`:
+
+```bash
+BAE_NO_AUTO_UPDATE=1 bae start -d
+```
+
+### Manual update
+
+To update immediately without waiting for the next auto-update cycle:
+
+```bash
+bae upgrade
+```
+
+`bae upgrade` installs the latest version from npm and restarts Bae if it is currently running.
+
+```
+[bae] Updating bae-bridge: 1.2.0 → 1.3.0
+[bae] Updated successfully.
+Bae restarted.
+```
+
+---
+
+## Checking status
+
+```bash
+bae status
+```
+
+Prints whether Bae is running, along with the PID, port, and supervisor type:
+
+```
+Running (PID 12345, port 19456, managed by launchd)
+```
+
+Exit code `0` when running, `1` when stopped.
+
+---
+
+## Viewing logs
+
+```bash
+bae logs
+```
+
+Streams `~/.bae/bae.log` in real time with millisecond-precision timestamps. Press `Ctrl+C` to stop tailing.
+
+```
+[11:04:02.123] [bae] Checking for updates...
+[11:04:02.450] [bae] Checking Claude Code...
+[11:04:02.511] [bae] Verifying auth...
+[11:04:02.890] [bae] Channel research on telegram (telegram) → /Users/you/research
+[11:04:03.100] [bae] Running — 1 workspace(s), 1 channel(s), port 19456
+[11:04:03.101] [bae] Send a message to your bot to start chatting!
+```
+
+---
+
+## Port configuration
+
+Bae's HTTP server runs on port `19456` by default. To change it:
+
+<Tabs>
+  <Tab title="CLI flag">
+    ```bash
+    bae start -d --port 8080
+    ```
+  </Tab>
+  <Tab title="Environment variable">
+    ```bash
+    BAE_PORT=8080 bae start -d
+    ```
+
+    Or add `BAE_PORT=8080` to `~/.bae/.env`.
+  </Tab>
+</Tabs>
+
+<Note>
+The port is embedded into the supervisor config at install time. If you change the port, run `bae stop` then `bae start -d --port <new>` to reinstall the supervisor with the updated value.
+</Note>
+
+---
+
+## Stopping Bae
+
+```bash
+bae stop
+```
+
+`bae stop` sends `SIGTERM` to the running process and waits up to 5 seconds for it to exit gracefully. If the process does not stop in time, `SIGKILL` is sent.
+
+```
+Bae stopped.
+```
+
+If Bae is managed by launchd or systemd, `bae stop` also unloads and removes the service configuration. Run `bae start -d` to reinstall and start it again.
+
+---
+
+## Environment variables reference
+
+| Variable | Description |
+|---|---|
+| `BAE_PORT` | Override the default HTTP port (`19456`). |
+| `BAE_NO_AUTO_UPDATE` | Set to `1` to disable automatic updates. |
+| `BAE_NO_UPDATE_NOTIFIER` | Set to `1` to suppress update notifications in the terminal. |

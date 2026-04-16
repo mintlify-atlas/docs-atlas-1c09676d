@@ -1,0 +1,192 @@
+---
+title: "Managing multiple workspaces in Bae"
+description: "How to create, list, and remove workspaces, add channels to specific projects, and route different messaging platforms to different codebases."
+---
+
+A workspace is a directory on your machine that acts as the agent's working environment. Everything inside it — source files, `CLAUDE.md`, git history, `.env` files — is visible to the agent. Each workspace runs its own agent context, so conversations stay scoped to the relevant project.
+
+A single Bae process can manage any number of workspaces at once. Each workspace can have one channel per platform (Telegram, Slack, WeChat, Email), and all channels share the same Bae process.
+
+---
+
+## What a workspace contains
+
+When an agent runs inside a workspace it has full access to the directory:
+
+- **Project files** — source code, config, documentation
+- **`CLAUDE.md`** — persistent instructions the agent reads on every session
+- **Git history** — the agent can run `git log`, `git diff`, etc.
+- **`.bae-attachments/`** — files sent via chat are saved here automatically
+
+<Warning>
+The agent gets unrestricted read/write access to the workspace directory. Do not point a workspace at `/`, `~`, or any path containing sensitive data you do not want the agent to touch.
+</Warning>
+
+---
+
+## Creating a workspace
+
+<Steps>
+  <Step title="Choose or create a project directory">
+    Navigate to the directory you want to use, or specify the path with `--path`.
+
+    ```bash
+    cd ~/my-project
+    ```
+  </Step>
+
+  <Step title="Add the workspace">
+    ```bash
+    bae workspace add my-project
+    ```
+
+    Or specify the path explicitly from anywhere:
+
+    ```bash
+    bae workspace add my-project --path ~/my-project
+    ```
+
+    Bae prompts for a directory path and slug if you run `bae workspace add` with no arguments.
+
+    ```bash
+    bae workspace add   # fully interactive
+    ```
+  </Step>
+
+  <Step title="Add a channel">
+    After the workspace is created, Bae offers to add a channel immediately. You can also add one later:
+
+    ```bash
+    bae channel add my-project --platform telegram
+    ```
+  </Step>
+</Steps>
+
+### Workspace slug rules
+
+Slugs identify workspaces in CLI commands. They must be:
+
+- Lowercase alphanumeric with hyphens only
+- Between 1 and 32 characters
+- Starting with a letter or digit (not a hyphen)
+
+Examples: `research`, `api-server`, `client-app-v2`
+
+### Available flags for `bae workspace add`
+
+| Flag | Description |
+|------|-------------|
+| `--path <directory>` | Workspace directory. Defaults to current working directory. Tilde (`~`) is expanded automatically. |
+| `--name <name>` | Display name. Defaults to the slug. |
+| `--executor <type>` | Agent executor. Defaults to `claude-code`. |
+
+---
+
+## Listing workspaces
+
+```bash
+bae workspace list
+```
+
+```
+  research   /Users/you/research   claude-code  2 channels
+  api        /Users/you/api        claude-code  1 channel
+  frontend   /Users/you/frontend   claude-code  0 channels
+```
+
+Each row shows the slug, absolute path, executor, and number of attached channels.
+
+---
+
+## Removing a workspace
+
+```bash
+bae workspace remove research
+```
+
+This deletes the workspace record, all of its channel records, and the stored credentials for those channels. The workspace directory itself is not deleted.
+
+```bash
+bae workspace remove research --force   # skip confirmation
+```
+
+If Bae is running, it restarts automatically.
+
+---
+
+## Adding channels to specific workspaces
+
+Each workspace can have one channel per platform. To add a channel to a specific workspace:
+
+```bash
+bae channel add research --platform telegram
+bae channel add research --platform slack
+bae channel add api --platform email
+```
+
+Running `bae channel list` shows all channels grouped by workspace:
+
+```
+Channels:
+
+  Workspace: research
+    telegram    chan_abc123  users: 987654321
+    slack       chan_def456  users: U0123ABCDE
+
+  Workspace: api
+    email       chan_ghi789  users: you@example.com
+```
+
+<Note>
+Each platform bot or inbox can only be bound to one workspace at a time. Using the same Telegram bot token or AgentMail inbox in two workspaces will fail with an error.
+</Note>
+
+---
+
+## Full multi-workspace example
+
+```bash
+# Set up a research workspace
+cd ~/research
+bae workspace add research
+bae channel add research --platform telegram
+
+# Set up an API workspace with Slack
+bae workspace add api --path ~/my-api
+bae channel add api --platform slack
+
+# Check the result
+bae workspace list
+bae channel list
+
+# Start Bae (or restart if already running)
+bae start -d
+```
+
+Now messages to your Telegram bot go to the `research` workspace, and messages via Slack go to the `api` workspace. Each has its own agent context, `CLAUDE.md`, and git history.
+
+---
+
+## Filtering channels by workspace
+
+```bash
+bae channel list --workspace research
+```
+
+Useful when you have many channels and want to inspect one project at a time.
+
+---
+
+## Switching agents per workspace
+
+You will be able to assign a different CLI agent to each workspace:
+
+```bash
+bae workspace set-executor research codex   # coming soon
+```
+
+When you switch the executor, Bae clears the session history for that workspace so the new agent starts fresh. Project files and `CLAUDE.md` are untouched — the agent context (filesystem, instructions) is preserved even when you swap agents.
+
+<Note>
+`bae workspace set-executor` is available in the CLI today but multi-agent support beyond `claude-code` is still in development. See the README for the current agent compatibility table.
+</Note>

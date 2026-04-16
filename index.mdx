@@ -1,97 +1,100 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Bae: Your Agent, In Your Pocket"
+description: "Bae bridges your messaging apps (Telegram, Slack, WeChat, Email) to CLI coding agents running on your always-on machine. No tunnels, no extra API keys."
 ---
 
-## Setting up
+Bae is a personal bridge between your IM apps and CLI coding agents like Claude Code, Codex, and OpenCode. Install it on your always-on machine, connect your messaging platform of choice, and chat with your agent from anywhere — your phone, tablet, or another computer.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get Bae running in under 5 minutes with the guided setup wizard.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Platform Setup" icon="plug" href="/platforms/telegram">
+    Connect Telegram, Slack, WeChat, or Email to your agent.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="CLI Commands" icon="terminal" href="/usage/commands">
+    Full reference for every `bae` command, flag, and subcommand.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Embed Bae in your own TypeScript projects using the public API.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What is Bae?
 
-Everything you need to create world-class documentation.
+You already have powerful coding agents. Bae lets you reach them from your pocket.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+```
+Your Phone                     Your Machine
+┌─────────────┐               ┌─────────────────────────────────┐
+│  Telegram   │               │                                 │
+│  Slack      │◀── Bae ──────▶│  Claude Code / Codex / OpenCode │
+│  WeChat     │               │                                 │
+│  Email      │               │  Your files, skills, MCP tools  │
+└─────────────┘               └─────────────────────────────────┘
+```
 
-## Need inspiration?
+## Key features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={2}>
+  <Card title="No API keys needed" icon="key">
+    Uses your existing agent subscription (Claude Max, etc.) — no separate billing.
+  </Card>
+  <Card title="No tunnel required" icon="shield">
+    All connections are outbound (long polling, Socket Mode, WebSocket). Works behind any firewall or NAT.
+  </Card>
+  <Card title="Multi-platform" icon="comments">
+    Telegram, Slack, WeChat, and Email supported today. Discord coming soon.
+  </Card>
+  <Card title="Conversation continuity" icon="arrows-rotate">
+    Messages in the same thread share agent context automatically.
+  </Card>
+  <Card title="Mid-stream steering" icon="paper-plane">
+    Send follow-up messages while the agent is still working — no need to wait.
+  </Card>
+  <Card title="Always on" icon="clock">
+    Daemon mode with OS-native supervisor (launchd/systemd), auto-restart, and auto-updates every 6 hours.
+  </Card>
+  <Card title="Multi-workspace" icon="folder-tree">
+    Manage multiple projects from one Bae instance, each with its own agent context.
+  </Card>
+  <Card title="File and image support" icon="paperclip">
+    Send images, PDFs, and code files via Telegram, Slack, or Email — delivered inline to the agent.
+  </Card>
+</CardGroup>
+
+## Get started in 4 steps
+
+<Steps>
+  <Step title="Install an agent">
+    Bae needs at least one CLI agent installed on your machine. Claude Code is the most tested option:
+
+    ```bash
+    npm install -g @anthropic-ai/claude-code
+    claude auth login
+    ```
+  </Step>
+  <Step title="Install Bae">
+    ```bash
+    npm install -g bae-bridge
+    ```
+  </Step>
+  <Step title="Go to your project folder">
+    ```bash
+    cd ~/my-project
+    ```
+
+    Bae uses your current directory as the agent's workspace — it has access to all files here.
+  </Step>
+  <Step title="Run the setup wizard">
+    ```bash
+    bae init
+    ```
+
+    The wizard walks you through picking a platform, entering credentials, and setting allowed users. Bae starts automatically when setup completes.
+  </Step>
+</Steps>
+
+<Note>
+  Bae is designed for personal use — direct messages between you and your agent. Group chat support is planned for a future release.
+</Note>

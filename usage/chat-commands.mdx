@@ -1,0 +1,167 @@
+---
+title: "In-chat commands and message handling"
+description: "Reference for in-chat slash commands, mid-stream steering, conversation continuity, file attachments, and how Bae routes messages to your agent."
+---
+
+Once Bae is running, everything you send to your bot goes straight to your agent — with two exceptions: the `/new` command and the Telegram-only `/start` greeting. Everything else is passed through verbatim.
+
+## Slash commands
+
+<CardGroup cols={2}>
+  <Card title="/new" icon="rotate-left">
+    Start a fresh agent session. Kills any active agent process and clears conversation context for the current thread.
+  </Card>
+  <Card title="/start" icon="hand-wave">
+    Sends a welcome message. Telegram only — triggered automatically when a user first opens the bot.
+  </Card>
+</CardGroup>
+
+### `/new` — reset the session
+
+Send `/new` at any time to wipe the current conversation context and start fresh. If the agent is actively working, Bae interrupts it first.
+
+```
+You:  /new
+Bae:  Thank u, next.
+```
+
+Responses to `/new` are randomly chosen from a pool of pop-culture one-liners. The behaviour is the same regardless of whether the agent was idle or mid-task.
+
+<Tip>
+Use `/new` when the agent has gone off track, accumulated too much context, or you want to switch to an unrelated task. Project files and `CLAUDE.md` are not affected — only the in-memory conversation history is cleared.
+</Tip>
+
+### `/start` — welcome message (Telegram only)
+
+Telegram sends `/start` automatically the first time a user opens a bot. Bae intercepts it and replies with a welcome message instead of forwarding it to the agent.
+
+```
+You:  /start
+Bae:  I'm Bae. Line to your agents. Fire away.
+```
+
+On Slack, WeChat, and Email, `/start` is not a special command and will be forwarded to your agent like any other message.
+
+---
+
+## Sending messages to the agent
+
+Any message that is not a recognised slash command is forwarded directly to the agent in the workspace associated with the channel. The agent's reply streams back to the same thread.
+
+```
+You:   What's the test coverage for the auth module?
+Bae:   [streams agent response...]
+       The auth module has 74% line coverage. The untested paths are in
+       `src/auth/refresh.ts` lines 88–102 (the token rotation edge case).
+```
+
+There are no special formatting requirements. Plain text, code snippets, questions, and instructions all work.
+
+---
+
+## Mid-stream steering
+
+You can send a follow-up message while the agent is still generating a response. Bae queues the new message and delivers it as the next turn once the agent finishes its current output. The agent context is preserved — the in-progress reply is included in the conversation history.
+
+<Note>
+Mid-stream messages are queued, not injected. If you want to abort the current response entirely, send `/new` to interrupt and reset.
+</Note>
+
+---
+
+## Conversation continuity
+
+Bae maps each messaging thread to a single agent session:
+
+- **Same thread = same session.** All messages in a DM thread (Telegram, Slack) or email thread share one agent context. The agent remembers prior turns.
+- **New thread = new session.** Starting a new DM conversation (on platforms that support it) or opening a new email thread starts a fresh agent session.
+- **`/new` resets the session.** Sending `/new` in any thread clears the context for that thread.
+
+This means you can have a long-running conversation across multiple days in a single Telegram DM and the agent will recall everything, up to its context window limit.
+
+---
+
+## File and image attachments
+
+You can send files to your agent by attaching them to your message. Bae downloads the file, saves it to `.bae-attachments/` in the workspace directory, and tells the agent the local path so it can read the content.
+
+<Tabs>
+  <Tab title="Telegram">
+    Telegram supports images, PDFs, and code files.
+
+    - **Per-file limit:** 10 MB
+    - **Per-message limit:** 20 MB
+    - **Supported types:** Photos, documents (PDF, source code, text files, archives)
+
+    Files are saved to `<workspace>/.bae-attachments/<filename>`.
+
+    ```
+    You:   [attaches error-log.txt]  Can you find the root cause?
+    Bae:   [agent reads the file and replies...]
+    ```
+  </Tab>
+  <Tab title="Slack">
+    Slack delivers files via `file_share` events. Bae uses an authenticated download (Bot OAuth token) to fetch the file content.
+
+    - Supported types: any file type Slack allows in DMs
+    - Files are saved to `<workspace>/.bae-attachments/<filename>`
+
+    ```
+    You:   [attaches screenshot.png]  What's in this diagram?
+    Bae:   [agent reads the image and replies...]
+    ```
+  </Tab>
+  <Tab title="Email">
+    Email attachments are downloaded via the AgentMail attachment API.
+
+    - Supported types: any file type attached to an email
+    - Files are saved to `<workspace>/.bae-attachments/<filename>`
+
+    You can attach files to an email the same way you would for any email recipient.
+  </Tab>
+  <Tab title="WeChat">
+    WeChat uses plain text messaging only. File and image attachments are not currently supported.
+  </Tab>
+</Tabs>
+
+---
+
+## Error handling
+
+When something goes wrong, Bae sends a short message back to the chat explaining what happened and what to do next.
+
+<AccordionGroup>
+  <Accordion title="Stream crash — agent disconnected mid-response">
+    Bae lost the connection to the agent process while it was streaming output. The message is not lost — send it again and the agent will restart.
+
+    ```
+    Bae:  Connection lost! Respawning in 3... 2... 1... go.
+    ```
+
+    **Action:** Resend your last message.
+  </Accordion>
+
+  <Accordion title="Spawn failure — couldn't start the agent">
+    Bae could not start or route to the agent. This can happen if the agent binary is not installed, not authenticated, or has crashed.
+
+    ```
+    Bae:  404: Agent not found. Try /new.
+    ```
+
+    **Action:** Try rephrasing your message, or send `/new` to start a fresh session. If the problem persists, check `bae logs` and verify `claude auth status`.
+  </Accordion>
+
+  <Accordion title="Agent error — the agent itself reported a problem">
+    The agent started but returned an error (e.g. rate limit, tool failure, out-of-context).
+
+    ```
+    Bae:  Something went sideways. Send /new to start fresh.
+    ```
+
+    **Action:** Send `/new` to reset the session and try again.
+  </Accordion>
+
+  <Accordion title="Auth failure — platform credentials rejected">
+    If a platform token expires or is revoked, Bae logs a warning and skips that channel on the next startup. The channel remains configured — update the credentials with `bae channel remove <id>` followed by `bae channel add`, then restart.
+  </Accordion>
+</AccordionGroup>

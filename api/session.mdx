@@ -1,0 +1,360 @@
+---
+title: "SessionManager and Store: session state"
+description: "Store persists workspaces, channels, and sessions in SQLite. SessionManager holds live agent process handles and routes messages to the right process."
+---
+
+Bae separates **persistence** from **runtime state**. `Store` is an SQLite-backed class that durably stores workspaces, channels, and conversation sessions. `SessionManager` is an in-memory class that holds live handles to running agent processes and coordinates spawning, steering, and idle cleanup. Together they ensure that conversations resume seamlessly across multiple messages and survive process restarts.
+
+## Store
+
+`Store` opens (or creates) a SQLite database at `~/.bae/bae.db` by default. The database schema uses `PRAGMA user_version` for versioning; currently at version 1. On each open, any sessions stuck in `"running"` status from a previous crash are reset to `"idle"`.
+
+```ts
+import { Store } from "bae-bridge";
+
+const store = new Store();          // uses ~/.bae/bae.db
+await store.waitReady();            // wait for async DB open
+
+const store2 = new Store("/tmp/test.db"); // custom path
+```
+
+### Constructor
+
+<ParamField path="dbPath" type="string">
+  Optional absolute path to the SQLite database file. Defaults to `~/.bae/bae.db`. The directory is created with mode `0700` if it does not exist.
+</ParamField>
+
+### Lifecycle
+
+<ResponseField name="waitReady()" type="() => Promise<void>">
+  Resolves when the database has been opened and the schema has been initialized. Call this before issuing any queries.
+</ResponseField>
+
+<ResponseField name="close()" type="() => void">
+  Close the SQLite connection. Called automatically by `SessionManager.shutdown()`.
+</ResponseField>
+
+### Workspace methods
+
+<ResponseField name="createWorkspace(opts)" type="(opts) => Workspace">
+  Insert a new workspace record.
+
+  <Expandable title="opts fields">
+    <ResponseField name="id" type="string" required>
+      Unique workspace ID (e.g. `"ws_myproject"`). You choose this — no auto-generation.
+    </ResponseField>
+    <ResponseField name="name" type="string" required>
+      Human-readable workspace name.
+    </ResponseField>
+    <ResponseField name="path" type="string" required>
+      Filesystem path to the workspace directory. Normalized to an absolute canonical path (resolves `~`, symlinks, and trailing slashes).
+    </ResponseField>
+    <ResponseField name="executor" type="ExecutorType">
+      Agent executor to use. Defaults to `"claude-code"`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="getWorkspace(id)" type="(id: string) => Workspace | undefined">
+  Retrieve a workspace by ID. Returns `undefined` if not found.
+</ResponseField>
+
+<ResponseField name="listWorkspaces()" type="() => Workspace[]">
+  Return all workspaces ordered by ID.
+</ResponseField>
+
+<ResponseField name="setWorkspaceExecutor(id, executor)" type="(id: string, executor: ExecutorType) => void">
+  Update the executor type for a workspace.
+</ResponseField>
+
+<ResponseField name="deleteWorkspace(id)" type="(id: string) => void">
+  Delete a workspace and all its channels and sessions (cascade delete).
+</ResponseField>
+
+### Channel methods
+
+<ResponseField name="createChannel(opts)" type="(opts) => Channel">
+  Insert a new channel record. The channel ID is auto-generated in the format `chan_<10 lowercase alphanum chars>`.
+
+  <Expandable title="opts fields">
+    <ResponseField name="workspaceId" type="string" required>
+      ID of the parent workspace.
+    </ResponseField>
+    <ResponseField name="platform" type="Platform" required>
+      The messaging platform: `"telegram"`, `"slack"`, `"wechat"`, or `"email"`.
+    </ResponseField>
+    <ResponseField name="allowedUsers" type="string[]" required>
+      List of platform user IDs permitted to send messages to this channel. The bridge silently drops messages from users not in this list.
+    </ResponseField>
+    <ResponseField name="label" type="string">
+      Optional human-readable label for the channel.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="getChannel(id)" type="(id: string) => Channel | undefined">
+  Retrieve a channel by ID.
+</ResponseField>
+
+<ResponseField name="getChannelsByWorkspace(workspaceId)" type="(workspaceId: string) => Channel[]">
+  Return all channels for a given workspace, ordered by platform.
+</ResponseField>
+
+<ResponseField name="listChannels()" type="() => Channel[]">
+  Return all channels across all workspaces.
+</ResponseField>
+
+<ResponseField name="deleteChannel(id)" type="(id: string) => void">
+  Delete a channel and all its sessions (cascade delete).
+</ResponseField>
+
+### Session methods
+
+<ResponseField name="getOrCreateSession(channelId, conversationId)" type="(channelId: string, conversationId: string) => Session">
+  Look up an existing session by `(channelId, conversationId)`, or create one if it does not exist. `conversationId` maps to the platform thread ID (e.g. Telegram chat ID).
+</ResponseField>
+
+<ResponseField name="setAgentSessionId(sessionId, agentSessionId)" type="(sessionId: number, agentSessionId: string) => void">
+  Persist the Claude Code session ID so the conversation can be resumed after a process restart.
+</ResponseField>
+
+<ResponseField name="setStatus(sessionId, status)" type="(sessionId: number, status: 'idle' | 'running') => void">
+  Update the session status. Set to `"running"` when an agent process is spawned; back to `"idle"` when it exits.
+</ResponseField>
+
+<ResponseField name="clearSession(sessionId)" type="(sessionId: number) => void">
+  Reset a session: sets `agentSessionId` to `NULL` and status to `"idle"`. Called by `/new` to start a fresh conversation.
+</ResponseField>
+
+<ResponseField name="clearWorkspaceSessions(workspaceId)" type="(workspaceId: string) => void">
+  Reset `agentSessionId` for all sessions belonging to a workspace's channels.
+</ResponseField>
+
+---
+
+## SessionManager
+
+`SessionManager` holds a `Map` of active `ExecuteResult` handles keyed by `"channelId:conversationId"`. It spawns new agent processes, steers existing ones, and kills idle processes after a configurable timeout.
+
+```ts
+import { SessionManager, Store } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+
+const manager = new SessionManager(store);
+// or with a custom idle timeout:
+const manager2 = new SessionManager(store, 5 * 60 * 1000); // 5 min
+```
+
+### Constructor
+
+<ParamField path="store" type="Store" required>
+  The `Store` instance to use for workspace/channel lookups and session persistence.
+</ParamField>
+
+<ParamField path="idleTimeoutMs" type="number">
+  How long (in ms) an active agent process can remain idle before being automatically killed. Defaults to **600,000 ms (10 minutes)**. The timer resets whenever a message is steered.
+</ParamField>
+
+### handleMessage
+
+```ts
+handleMessage(
+  channelId: string,
+  conversationId: string,
+  text: string,
+  attachments?: Attachment[],
+): Promise<HandleMessageResult>
+```
+
+The main entry point. Routes an inbound message to the right agent process.
+
+<ParamField path="channelId" type="string" required>
+  Bae channel ID (format: `chan_<alphanum>`).
+</ParamField>
+
+<ParamField path="conversationId" type="string" required>
+  Platform thread ID. Combined with `channelId` to form the process lookup key.
+</ParamField>
+
+<ParamField path="text" type="string" required>
+  Message text to deliver to the agent.
+</ParamField>
+
+<ParamField path="attachments" type="Attachment[]">
+  Optional attachments forwarded to the executor.
+</ParamField>
+
+Returns a `HandleMessageResult`:
+
+```ts
+type HandleMessageResult =
+  | { steered: false; events: AsyncIterable<AgentEvent> }
+  | { steered: true };
+```
+
+<ResponseField name="steered" type="boolean">
+  `true` when the message was written to an existing process's stdin (no new stream to consume). `false` when a new process was spawned — in this case `events` is populated.
+</ResponseField>
+
+<ResponseField name="events" type="AsyncIterable<AgentEvent>">
+  Present when `steered` is `false`. Yields events from the newly spawned process. Wraps the executor's event stream to clean up the active handle and reset session status when the process exits.
+</ResponseField>
+
+### Other methods
+
+<ResponseField name="interruptSession(channelId, conversationId)" type="(channelId: string, conversationId: string) => Promise<boolean>">
+  Kill the active process for a conversation. Returns `true` if a process was found and killed, `false` if none was active. Used by the `/new` command to start a fresh conversation.
+</ResponseField>
+
+<ResponseField name="clearSession(channelId, conversationId)" type="(channelId: string, conversationId: string) => void">
+  Reset the persisted session (clears `agentSessionId`). Delegates to `store.clearSession()`.
+</ResponseField>
+
+<ResponseField name="hasActiveHandle(channelId, conversationId)" type="(channelId: string, conversationId: string) => boolean">
+  Returns `true` if an agent process is currently active for the given conversation.
+</ResponseField>
+
+<ResponseField name="shutdown()" type="() => Promise<void>">
+  Kill all active agent processes, clear all idle timers, and close the `Store`. Call this during graceful shutdown.
+</ResponseField>
+
+---
+
+## Key types
+
+### Workspace
+
+```ts
+interface Workspace {
+  id: string;
+  name: string;
+  path: string;           // absolute canonical filesystem path
+  executor: ExecutorType; // "claude-code"
+  createdAt: string;      // ISO 8601
+  updatedAt: string;
+}
+```
+
+### Channel
+
+```ts
+interface Channel {
+  id: string;             // "chan_<10 alphanum>"
+  workspaceId: string;
+  platform: Platform;     // "telegram" | "slack" | "wechat" | "email"
+  label: string | null;
+  allowedUsers: string[]; // platform user IDs authorized to use this channel
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+### Session
+
+```ts
+interface Session {
+  id: number;                     // auto-increment primary key
+  channelId: string;
+  conversationId: string;         // platform thread ID
+  agentSessionId: string | null;  // Claude Code session ID (null = not yet started)
+  status: "idle" | "running";
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+### Platform
+
+```ts
+type Platform = "telegram" | "slack" | "wechat" | "email";
+```
+
+### ExecutorType
+
+```ts
+type ExecutorType = "claude-code";
+```
+
+---
+
+## Using Store and SessionManager together
+
+<CodeGroup>
+
+```ts Full setup example
+import { SessionManager, Store } from "bae-bridge";
+
+// 1. Open the store and wait for it to be ready
+const store = new Store();
+await store.waitReady();
+
+// 2. Create a workspace and channel (one-time provisioning)
+const workspace = store.createWorkspace({
+  id: "api",
+  name: "API Project",
+  path: "/home/user/projects/api",
+  executor: "claude-code",
+});
+
+const channel = store.createChannel({
+  workspaceId: workspace.id,
+  platform: "telegram",
+  label: "Telegram dev channel",
+  allowedUsers: ["123456789"],
+});
+
+console.log("Channel ID:", channel.id); // e.g. "chan_a1b2c3d4e5"
+
+// 3. Create the session manager
+const manager = new SessionManager(store, 10 * 60 * 1000);
+
+// 4. Handle a message manually (normally done via bridge)
+const result = await manager.handleMessage(
+  channel.id,
+  "telegram-chat-99999",  // conversationId = platform thread ID
+  "List all .ts files",
+);
+
+if (!result.steered) {
+  for await (const event of result.events) {
+    if (event.kind === "text_delta") process.stdout.write(event.text);
+    if (event.kind === "result") break;
+  }
+}
+
+// 5. Check if a process is still running
+const active = manager.hasActiveHandle(channel.id, "telegram-chat-99999");
+console.log("Active:", active);
+
+// 6. Graceful shutdown
+await manager.shutdown();
+```
+
+```ts Inspecting sessions
+import { Store } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+
+// List everything
+const workspaces = store.listWorkspaces();
+const channels = store.listChannels();
+
+for (const ws of workspaces) {
+  console.log(`${ws.name} (${ws.id}) → ${ws.path}`);
+  const wsChannels = store.getChannelsByWorkspace(ws.id);
+  for (const ch of wsChannels) {
+    console.log(`  [${ch.platform}] ${ch.id} — users: ${ch.allowedUsers.join(", ")}`);
+  }
+}
+
+store.close();
+```
+
+</CodeGroup>
+
+<Tip>
+The SQLite database is stored at `~/.bae/bae.db`. You can inspect it with any SQLite client (e.g. `sqlite3 ~/.bae/bae.db .tables`) to audit workspaces, channels, and session history.
+</Tip>

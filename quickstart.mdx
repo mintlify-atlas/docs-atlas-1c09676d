@@ -1,80 +1,109 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with Bae"
+description: "Install Bae, connect a messaging platform, and start chatting with your CLI coding agent in under 5 minutes using the guided setup wizard."
 ---
 
-## Get started in three steps
+Bae runs as a daemon on your machine and bridges your messaging app to a local CLI coding agent. This guide walks you through installing Bae, connecting Telegram (or another platform), and sending your first message — all using the `bae init` wizard.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+- **Node.js >= 20** — check with `node --version`
+- **A CLI agent installed and authenticated** — Claude Code is the most tested option:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+```bash
+npm install -g @anthropic-ai/claude-code
+claude auth login
+```
 
-### Step 2: Deploy your changes
+<Tip>
+  `bae start` verifies your Claude Code authentication before booting. If `claude auth status` shows you are not logged in, Bae will exit with a clear error message.
+</Tip>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+## Installation and setup
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+<Steps>
+  <Step title="Install Bae">
+    Install the `bae-bridge` package globally from npm:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash
+    npm install -g bae-bridge
+    ```
 
-### Step 3: Go live
+    Verify the installation:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```bash
+    bae --version
+    ```
+  </Step>
 
-## Next steps
+  <Step title="Go to your project folder">
+    Navigate to the directory you want the agent to work in. Bae uses this directory as the agent's workspace — it has access to all files here, including `CLAUDE.md`, git history, and any project files.
 
-Now that you have your docs running, explore these key features:
+    ```bash
+    cd ~/my-project
+    ```
+
+    <Note>
+      You can manage multiple projects later using `bae workspace add`. Each workspace is an independent folder with its own agent context.
+    </Note>
+  </Step>
+
+  <Step title="Run the setup wizard">
+    The `bae init` wizard guides you through picking a platform, entering credentials, and setting which user IDs are allowed to message the bot.
+
+    ```bash
+    bae init
+    ```
+
+    The wizard will:
+    1. Detect whether the current folder is already a Bae workspace
+    2. Ask you to choose a messaging platform (Telegram, Slack, WeChat, or Email)
+    3. Walk you through platform-specific credential steps
+    4. Start Bae automatically when setup completes
+
+    <Tip>
+      `bae init` starts Bae automatically on completion — you do not need to run `bae start` separately after the first setup.
+    </Tip>
+  </Step>
+
+  <Step title="Send a message and start chatting">
+    Once setup completes, open your messaging app and send a message to your bot. Everything you send goes directly to your agent.
+
+    Use `/new` to clear context and start a fresh session at any time.
+  </Step>
+</Steps>
+
+## Managing the daemon
+
+After the initial setup, use these commands to control the Bae daemon:
+
+```bash
+bae start -d        # Start in background (recommended for daily use)
+bae start           # Start in foreground — all logs print to stdout
+bae start --port 8080  # Use a custom port (default: 19456)
+bae stop            # Stop the running daemon
+bae status          # Show whether Bae is running and which port it is using
+bae logs            # Tail the daemon log file at ~/.bae/bae.log
+bae upgrade         # Update to the latest version and restart if running
+```
+
+<Tip>
+  Run `bae start -d` for day-to-day use. On macOS it registers with launchd; on Linux it uses systemd — both automatically restart Bae if it crashes.
+</Tip>
+
+## What to do next
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Platform setup" icon="plug" href="/platforms/telegram">
+    Step-by-step instructions for Telegram, Slack, WeChat, and Email.
+  </Card>
+  <Card title="Supported agents" icon="robot" href="/supported-agents">
+    See which CLI agents work with Bae and how to install them.
+  </Card>
+  <Card title="CLI commands" icon="terminal" href="/usage/commands">
+    Full reference for every `bae` command, flag, and subcommand.
+  </Card>
+  <Card title="Multi-workspace" icon="folder-tree" href="/usage/multi-workspace">
+    Manage multiple projects from one Bae instance.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

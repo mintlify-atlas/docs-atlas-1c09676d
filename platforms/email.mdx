@@ -1,0 +1,104 @@
+---
+title: "Connect email (AgentMail) to your agent"
+description: "Give your agent its own email address via AgentMail. Send an email to start a session; replies arrive in-thread with full conversation history."
+---
+
+Bae's email integration uses [AgentMail](https://agentmail.to) to give your agent a real inbox. You send an email to your agent's address (e.g., `myproject@agentmail.to`), the agent replies in the same thread, and the full conversation history is preserved across sessions.
+
+## Prerequisites
+
+- A free AgentMail account at [console.agentmail.to](https://console.agentmail.to)
+- An AgentMail API key
+
+## Set up email
+
+<Steps>
+  <Step title="Create an AgentMail account">
+    Go to [console.agentmail.to](https://console.agentmail.to) and sign up for a free account. The free tier includes 3 inboxes and 3,000 emails per month — enough for personal use across multiple projects.
+  </Step>
+  <Step title="Create an API key">
+    In the AgentMail console, go to **Settings** → **API Keys** → **Create API Key**. Copy the key — you'll paste it into Bae in the next step.
+  </Step>
+  <Step title="Run bae init and select Email">
+    In your project folder, run the setup wizard:
+
+    ```bash
+    bae init
+    ```
+
+    Select **Email** from the platform list. Alternatively, if Bae is already running:
+
+    ```bash
+    bae channel add --platform email
+    ```
+  </Step>
+  <Step title="Paste your API key and name the inbox">
+    Paste your AgentMail API key when prompted. Then give your agent's inbox a name — for example, `myproject` — which becomes the address `myproject@agentmail.to`.
+
+    ```
+    Inbox name: myproject
+    → Your agent's email: myproject@agentmail.to
+    ```
+
+    Bae starts automatically when setup completes.
+  </Step>
+</Steps>
+
+## Send your first message
+
+Email `myproject@agentmail.to` (or whatever inbox name you chose) from any email client. The agent replies directly to your message in-thread. You can continue the conversation by replying to the agent's email — the full thread history is preserved as agent context.
+
+## Connection details
+
+<CardGroup cols={2}>
+  <Card title="AgentMail WebSocket" icon="plug">
+    Bae connects to AgentMail over an outbound WebSocket. New emails arrive in real time — no polling delay, no public URL, no tunnel.
+  </Card>
+  <Card title="Thread-based sessions" icon="comments">
+    Each email thread maps to a single agent session. The full conversation history is available to the agent throughout the thread.
+  </Card>
+  <Card title="In-thread replies" icon="reply">
+    The agent replies to the specific message that triggered it, keeping the conversation neatly threaded in your email client.
+  </Card>
+  <Card title="Attachment support" icon="paperclip">
+    Images and PDFs attached to an email are downloaded and saved to `.bae-attachments/` in your workspace, then passed inline to the agent (max 10 MB per file, 20 MB total).
+  </Card>
+</CardGroup>
+
+| Property | Value |
+|----------|-------|
+| Connection | AgentMail WebSocket (outbound) |
+| Streaming | Not supported (single reply per turn) |
+| Formatting | Plain text (Markdown stripped) |
+| Message size limit | Soft 50,000 chars · Hard 60,000 chars |
+
+## Free tier limits
+
+| Resource | Free tier |
+|----------|-----------|
+| Inboxes | 3 |
+| Emails per month | 3,000 |
+| Inboxes per workspace | 1 |
+
+<Tip>
+  Your AgentMail account and API key belong to you. Bae only connects to it — you retain full control over your inboxes and can manage them directly from the AgentMail console.
+</Tip>
+
+## Multi-workspace usage
+
+Your AgentMail API key is shared across all Bae workspaces. Each workspace gets its own inbox (e.g., `projecta@agentmail.to`, `projectb@agentmail.to`).
+
+If all 3 free-tier inboxes are already in use when you add an email channel to a new workspace, Bae will offer to reassign an inbox from an existing workspace or prompt you to upgrade your AgentMail plan.
+
+```bash
+# Add email to a specific workspace
+bae channel add research --platform email
+```
+
+## Offline catch-up
+
+If Bae was offline when an email arrived, it automatically catches up on missed messages when it restarts. Bae uses label-based deduplication (`unreplied` / `replied`) to ensure every email gets exactly one response, even across reconnections.
+
+<Note>
+  Attachments in emails are downloaded to `.bae-attachments/` in your project folder. The agent can read images and PDFs from this directory during its response.
+</Note>

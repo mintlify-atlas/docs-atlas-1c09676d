@@ -1,0 +1,205 @@
+---
+title: "createBridge — orchestrate agents and channels"
+description: "createBridge wires a Store to a SessionManager and returns a BridgeHandle that routes incoming platform messages to the correct agent process."
+---
+
+`createBridge` is the central orchestrator in Bae. It accepts a `Store` instance, creates an internal `SessionManager`, and returns a `BridgeHandle` whose `handleMessage` method can be called by any platform channel adapter whenever a user sends a message. The bridge handles authorization, command routing (`/new`, etc.), agent spawning, stdin steering, and real-time streaming back to the platform thread.
+
+## Function signature
+
+```ts
+function createBridge(config: BridgeConfig): Promise<BridgeHandle>
+```
+
+## BridgeConfig
+
+<ParamField path="store" type="Store" required>
+  The `Store` instance that manages workspaces, channels, and sessions. Used to look up channel authorization lists and workspace paths, and to persist agent session IDs and status.
+</ParamField>
+
+## BridgeHandle
+
+The promise resolves to a `BridgeHandle` with two methods.
+
+### handleMessage
+
+```ts
+handleMessage(
+  thread: PlatformThread,
+  userId: string,
+  text: string,
+  channelId: string,
+  config: PlatformConfig,
+  attachments?: Attachment[],
+): Promise<void>
+```
+
+Routes a single inbound message through the full pipeline: authorization check → command routing → `SessionManager.handleMessage` → streaming response back to the platform thread.
+
+<ParamField path="thread" type="PlatformThread" required>
+  The platform-agnostic conversation thread to reply to. The bridge calls `thread.post()`, `thread.postStream()`, and `thread.startTyping()` on this object. Each platform (Telegram, Slack, etc.) provides its own implementation.
+
+  <Expandable title="PlatformThread interface">
+    <ResponseField name="id" type="string">
+      Platform-specific conversation identifier (Telegram chat ID, Slack DM channel ID). Used as the `conversationId` for session lookups.
+    </ResponseField>
+    <ResponseField name="post(text)" type="(text: string) => Promise<void>">
+      Post a plain text message to the conversation.
+    </ResponseField>
+    <ResponseField name="postStream(chunks)" type="(chunks: AsyncIterable<string>) => Promise<void>">
+      Stream a message chunk-by-chunk. Telegram uses edit-in-place; Slack uses its native streaming API.
+    </ResponseField>
+    <ResponseField name="startTyping()" type="() => Promise<void>">
+      Show a typing indicator. No-op on platforms that don't support it.
+    </ResponseField>
+    <ResponseField name="flush()" type="(() => Promise<void>) | undefined">
+      Optional. Flush buffered content as a single message. Email channels batch all `post()` calls and send them here at end-of-turn.
+    </ResponseField>
+    <ResponseField name="discard()" type="(() => void) | undefined">
+      Optional. Discard buffered content before tool execution. Used by email to suppress intermediate "thinking" text.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="userId" type="string" required>
+  The sender's platform user ID. Checked against `channel.allowedUsers` — messages from unlisted users are silently dropped.
+</ParamField>
+
+<ParamField path="text" type="string" required>
+  The raw message text. If empty and no attachments are present, the bridge replies with a prompt to send content.
+</ParamField>
+
+<ParamField path="channelId" type="string" required>
+  The Bae channel ID (format: `chan_<alphanum>`) that this message arrived on. Used to look up the `Channel` record and its associated workspace.
+</ParamField>
+
+<ParamField path="config" type="PlatformConfig" required>
+  Platform-specific message-splitting configuration. The bridge uses these thresholds when deciding where to split long agent responses across multiple messages.
+
+  <Expandable title="PlatformConfig fields">
+    <ResponseField name="splitSoft" type="number">
+      Soft threshold in characters. Once the current message exceeds this length, the bridge looks for a paragraph break (`\n\n`) at which to split.
+    </ResponseField>
+    <ResponseField name="splitHard" type="number">
+      Hard threshold in characters. Forces a split at the nearest newline, or mid-chunk if no newline is available.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="attachments" type="Attachment[]">
+  Optional file or image attachments downloaded from the platform.
+
+  <Expandable title="Attachment fields">
+    <ResponseField name="filename" type="string">
+      Sanitized filename. Non-image files are saved to `.bae-attachments/` in the workspace directory.
+    </ResponseField>
+    <ResponseField name="mimeType" type="string">
+      MIME type of the attachment (e.g. `image/png`, `application/pdf`).
+    </ResponseField>
+    <ResponseField name="data" type="Buffer">
+      Raw file contents. Single attachments are capped at 10 MB; total per message is capped at 20 MB.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+### What handleMessage does
+
+<Steps>
+  <Step title="Authorization check">
+    Looks up the channel by `channelId`. If the channel does not exist or `userId` is not in `channel.allowedUsers`, the message is dropped.
+  </Step>
+  <Step title="Empty message guard">
+    If `text` is blank and there are no attachments, replies with a prompt to send content.
+  </Step>
+  <Step title="Command routing">
+    Passes the message through the command handler. Commands like `/new` are intercepted and handled synchronously; the reply is posted and the function returns.
+  </Step>
+  <Step title="SessionManager dispatch">
+    Calls `SessionManager.handleMessage()`. If an active agent process exists for this `(channelId, conversationId)` pair, the message is steered to its stdin (fast path). Otherwise a new process is spawned.
+  </Step>
+  <Step title="Event streaming">
+    Launches `consumeAllTurns()` in the background (not awaited). This long-lived loop streams `text_delta` events to the platform via `thread.postStream()`, respects `splitSoft`/`splitHard` thresholds, and handles multiple back-to-back turns from the same persistent process.
+  </Step>
+</Steps>
+
+### shutdown
+
+```ts
+shutdown(): Promise<void>
+```
+
+Gracefully shuts down the bridge. Kills all active agent processes via `SessionManager.shutdown()` and closes the SQLite database.
+
+## Code example
+
+<CodeGroup>
+
+```ts Basic usage
+import { createBridge, Store } from "bae-bridge";
+import type { PlatformThread, PlatformConfig } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+
+const bridge = await createBridge({ store });
+
+// Called by your platform channel adapter's onMessage callback
+async function onTelegramMessage(
+  thread: PlatformThread,
+  userId: string,
+  text: string,
+) {
+  const config: PlatformConfig = {
+    splitSoft: 3500,
+    splitHard: 4000,
+  };
+
+  await bridge.handleMessage(
+    thread,
+    userId,
+    text,
+    "chan_abc123xyz0",
+    config,
+  );
+}
+
+// Graceful shutdown
+process.on("SIGINT", async () => {
+  await bridge.shutdown();
+  process.exit(0);
+});
+```
+
+```ts With attachments
+import { createBridge, Store } from "bae-bridge";
+import type { Attachment, PlatformConfig, PlatformThread } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+const bridge = await createBridge({ store });
+
+const config: PlatformConfig = { splitSoft: 3500, splitHard: 4000 };
+
+async function handleWithAttachment(thread: PlatformThread, userId: string) {
+  const attachment: Attachment = {
+    filename: "screenshot.png",
+    mimeType: "image/png",
+    data: Buffer.from("..."), // raw PNG bytes
+  };
+
+  await bridge.handleMessage(
+    thread,
+    userId,
+    "What's in this image?",
+    "chan_abc123xyz0",
+    config,
+    [attachment],
+  );
+}
+```
+
+</CodeGroup>
+
+<Note>
+`handleMessage` does **not** await the agent's full response — it returns as soon as the message is dispatched (or steered). The response streams back to `thread` asynchronously via `consumeAllTurns`. This is intentional: some platform SDKs hold a thread lock while your handler runs, and blocking would prevent mid-stream steering messages from being delivered.
+</Note>

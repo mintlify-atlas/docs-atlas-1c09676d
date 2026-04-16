@@ -1,0 +1,198 @@
+---
+title: "createChannel — connect a messaging platform"
+description: "createChannel returns a ChannelHandle for Telegram, Slack, WeChat, or Email — start and stop the platform adapter with a single call each."
+---
+
+`createChannel` creates and configures a platform channel adapter. It returns a `ChannelHandle` with `start()` and `stop()` methods that control the adapter's lifecycle (polling loop, WebSocket connection, etc.). Each call returns an isolated adapter instance with its own internal state, which prevents deduplication key collisions when multiple channels run in the same process.
+
+<Note>
+In typical Bae usage you do not call `createChannel` directly — `bae start` reads your configuration file and wires everything up automatically. Use `createChannel` when embedding Bae programmatically in your own application.
+</Note>
+
+## Function signature
+
+```ts
+function createChannel(options: CreateChannelOptions): ChannelHandle
+```
+
+## CreateChannelOptions
+
+<ParamField path="platform" type="Platform" required>
+  The messaging platform to connect to.
+
+  | Value | Platform |
+  |-------|----------|
+  | `"telegram"` | Telegram Bot API (long-polling or webhook) |
+  | `"slack"` | Slack Socket Mode |
+  | `"wechat"` | WeChat via iLink AI |
+  | `"email"` | Email via AgentMail |
+</ParamField>
+
+<ParamField path="credentials" type="Record<string, string>" required>
+  A plain object containing platform credentials. The keys required depend on the chosen platform:
+
+  <Expandable title="Credential keys by platform">
+    <ResponseField name="TELEGRAM_BOT_TOKEN" type="string">
+      **Telegram only.** Your bot token from [@BotFather](https://t.me/botfather).
+    </ResponseField>
+    <ResponseField name="SLACK_BOT_TOKEN" type="string">
+      **Slack only.** OAuth bot token (starts with `xoxb-`).
+    </ResponseField>
+    <ResponseField name="SLACK_APP_TOKEN" type="string">
+      **Slack only.** App-level token for Socket Mode (starts with `xapp-`).
+    </ResponseField>
+    <ResponseField name="WECHAT_BOT_TOKEN" type="string">
+      **WeChat only.** Bot token for the iLink AI gateway.
+    </ResponseField>
+    <ResponseField name="WECHAT_BASE_URL" type="string">
+      **WeChat only.** Base URL of the iLink AI gateway. Defaults to `https://ilinkai.weixin.qq.com`.
+    </ResponseField>
+    <ResponseField name="AGENTMAIL_API_KEY" type="string">
+      **Email only.** AgentMail API key.
+    </ResponseField>
+    <ResponseField name="AGENTMAIL_INBOX_ID" type="string">
+      **Email only.** AgentMail inbox ID to poll.
+    </ResponseField>
+    <ResponseField name="AGENTMAIL_WORKSPACE_SLUG" type="string">
+      **Email only.** AgentMail workspace slug.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="channelId" type="string" required>
+  The Bae channel ID (format: `chan_<alphanum>`) previously created via `Store.createChannel()`. Passed through to `onMessage` so the bridge can look up the channel's workspace and authorization list.
+</ParamField>
+
+<ParamField path="onMessage" type="(thread, userId, text, attachments?) => Promise<void>" required>
+  Callback invoked for every inbound message. Wire this to `BridgeHandle.handleMessage()` in a typical setup.
+
+  ```ts
+  onMessage: (thread, userId, text, attachments) =>
+    bridge.handleMessage(thread, userId, text, channelId, config, attachments)
+  ```
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `thread` | `PlatformThread` | The conversation thread to reply to |
+  | `userId` | `string` | Platform-specific sender ID |
+  | `text` | `string` | Message text (may be empty when attachments are present) |
+  | `attachments` | `Attachment[] \| undefined` | Downloaded file/image attachments |
+</ParamField>
+
+## ChannelHandle
+
+<ResponseField name="start()" type="() => Promise<void>">
+  Start the platform adapter — begins polling or opens a persistent connection. Resolves when the adapter is ready to receive messages.
+</ResponseField>
+
+<ResponseField name="stop()" type="() => Promise<void>">
+  Stop the adapter gracefully — terminates polling or closes the connection.
+</ResponseField>
+
+## Code examples
+
+<CodeGroup>
+
+```ts Telegram channel
+import { createBridge, createChannel, Store } from "bae-bridge";
+import type { PlatformConfig } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+
+const bridge = await createBridge({ store });
+
+const CHANNEL_ID = "chan_abc123xyz0";
+const config: PlatformConfig = { splitSoft: 3500, splitHard: 4000 };
+
+const handle = createChannel({
+  platform: "telegram",
+  credentials: {
+    TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN!,
+  },
+  channelId: CHANNEL_ID,
+  onMessage: (thread, userId, text, attachments) =>
+    bridge.handleMessage(thread, userId, text, CHANNEL_ID, config, attachments),
+});
+
+await handle.start();
+console.log("Telegram bot started");
+
+process.on("SIGINT", async () => {
+  await handle.stop();
+  await bridge.shutdown();
+  process.exit(0);
+});
+```
+
+```ts Slack channel
+import { createBridge, createChannel, Store } from "bae-bridge";
+import type { PlatformConfig } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+const bridge = await createBridge({ store });
+
+const CHANNEL_ID = "chan_def456uvw1";
+const config: PlatformConfig = { splitSoft: 3500, splitHard: 4000 };
+
+const handle = createChannel({
+  platform: "slack",
+  credentials: {
+    SLACK_BOT_TOKEN: process.env.SLACK_BOT_TOKEN!,
+    SLACK_APP_TOKEN: process.env.SLACK_APP_TOKEN!,
+  },
+  channelId: CHANNEL_ID,
+  onMessage: (thread, userId, text, attachments) =>
+    bridge.handleMessage(thread, userId, text, CHANNEL_ID, config, attachments),
+});
+
+await handle.start();
+```
+
+```ts Multiple channels
+import { createBridge, createChannel, Store } from "bae-bridge";
+import type { PlatformConfig } from "bae-bridge";
+
+const store = new Store();
+await store.waitReady();
+const bridge = await createBridge({ store });
+
+const config: PlatformConfig = { splitSoft: 3500, splitHard: 4000 };
+
+// Each call returns an independent adapter instance
+const channels = [
+  createChannel({
+    platform: "telegram",
+    credentials: { TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN! },
+    channelId: "chan_tg0000000a",
+    onMessage: (t, u, m, a) =>
+      bridge.handleMessage(t, u, m, "chan_tg0000000a", config, a),
+  }),
+  createChannel({
+    platform: "slack",
+    credentials: {
+      SLACK_BOT_TOKEN: process.env.SLACK_BOT_TOKEN!,
+      SLACK_APP_TOKEN: process.env.SLACK_APP_TOKEN!,
+    },
+    channelId: "chan_sl0000000b",
+    onMessage: (t, u, m, a) =>
+      bridge.handleMessage(t, u, m, "chan_sl0000000b", config, a),
+  }),
+];
+
+await Promise.all(channels.map((c) => c.start()));
+console.log("All channels started");
+
+process.on("SIGINT", async () => {
+  await Promise.all(channels.map((c) => c.stop()));
+  await bridge.shutdown();
+  process.exit(0);
+});
+```
+
+</CodeGroup>
+
+<Warning>
+Telegram messages are converted from Markdown to Telegram HTML automatically by the adapter. Do not pre-convert your output — send plain Markdown and the adapter handles it.
+</Warning>

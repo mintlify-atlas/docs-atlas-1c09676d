@@ -1,0 +1,222 @@
+---
+title: "Executor interface and ClaudeCodeExecutor"
+description: "The Executor interface defines how Bae runs coding agents. ClaudeCodeExecutor spawns claude as a persistent subprocess with stdin steering between turns."
+---
+
+The `Executor` interface is Bae's abstraction over agent runtimes. Any object that implements `execute(options)` and returns an `ExecuteResult` can be used as an executor. Currently the only built-in implementation is `ClaudeCodeExecutor`, which spawns `claude -p` as a **persistent process** — it stays alive across multiple conversation turns, accepting new prompts via stdin rather than being respawned for each message.
+
+## Executor interface
+
+```ts
+interface Executor {
+  execute(options: ExecuteOptions): ExecuteResult;
+}
+```
+
+## ExecuteOptions
+
+<ParamField path="prompt" type="string" required>
+  The message text to send to the agent as the first user turn. Serialized as an NDJSON `user` message and written to the process's stdin in `--input-format stream-json` format.
+</ParamField>
+
+<ParamField path="cwd" type="string" required>
+  Absolute path to the working directory for the spawned agent process. This is the workspace path stored in the `Workspace` record. The agent operates on the files in this directory.
+</ParamField>
+
+<ParamField path="attachments" type="Attachment[]">
+  Optional file or image attachments to include with the initial prompt. Images are inlined as base64 content blocks; non-image files are saved to `.bae-attachments/` in `cwd` and referenced by path in the text block.
+
+  <Expandable title="Attachment fields">
+    <ResponseField name="filename" type="string">
+      Sanitized filename used when saving to disk.
+    </ResponseField>
+    <ResponseField name="mimeType" type="string">
+      MIME type (e.g. `image/png`, `application/pdf`). Used to decide whether to inline as base64 or save to disk.
+    </ResponseField>
+    <ResponseField name="data" type="Buffer">
+      Raw file bytes.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="resumeSessionId" type="string">
+  Optional Claude Code session ID to resume. When provided, `--resume <id>` is passed to the `claude` CLI so the agent continues the previous conversation rather than starting fresh.
+</ParamField>
+
+<ParamField path="timeout" type="number">
+  Timeout in milliseconds before the agent process is killed with `SIGTERM` (followed by `SIGKILL` after 5 seconds if it hasn't exited). Defaults to **300,000 ms (5 minutes)**. The timeout resets whenever a steering message (`send()`) is written to stdin.
+</ParamField>
+
+## ExecuteResult
+
+<ResponseField name="events" type="AsyncIterable<AgentEvent>">
+  Async iterable of agent events. Iterate with `for await`. The stream ends when the process exits — unlike a one-shot executor, `ClaudeCodeExecutor` does **not** end the stream after a single `result` event; it keeps yielding across subsequent turns until the process terminates.
+
+  <Expandable title="AgentEvent kinds">
+    <ResponseField name="init" type="{ kind: 'init'; sessionId: string }">
+      Emitted once when the Claude Code process emits its first session event. `sessionId` is the Claude Code session ID used for resuming later.
+    </ResponseField>
+    <ResponseField name="text_delta" type="{ kind: 'text_delta'; text: string }">
+      A chunk of assistant text output. Streamed in real-time as the model generates tokens.
+    </ResponseField>
+    <ResponseField name="tool_use" type="{ kind: 'tool_use'; toolName: string; input: unknown }">
+      Emitted when the agent invokes a tool (file read, shell command, etc.).
+    </ResponseField>
+    <ResponseField name="result" type="{ kind: 'result'; text?: string; costUsd?: number }">
+      Emitted at the end of each turn. Contains the final text (if any) and optional cost in USD.
+    </ResponseField>
+    <ResponseField name="error" type="{ kind: 'error'; message: string }">
+      Emitted when the agent process errors or times out.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="sessionId" type="Promise<string>">
+  Resolves to the Claude Code session ID once the first `init` event is received. Use this value as `resumeSessionId` in a future `execute()` call to continue the conversation. Rejects if the process exits without emitting an `init` event.
+</ResponseField>
+
+<ResponseField name="kill()" type="() => Promise<void>">
+  Terminates the agent process. Sends `SIGTERM`, then `SIGKILL` after 5 seconds if the process has not exited. Resolves when the process has fully exited.
+</ResponseField>
+
+<ResponseField name="send(text, attachments?)" type="((text: string, attachments?: Attachment[]) => void) | undefined">
+  **Persistent process only.** Write a steering message to the running agent's stdin. This delivers a new user turn without spawning a new process. Also resets the idle timeout. Returns `undefined` for non-persistent executors. Throws if the process stdin is not available.
+</ResponseField>
+
+<ResponseField name="interrupt()" type="(() => Promise<void>) | undefined">
+  **Persistent process only.** Interrupt the current agent turn. In `ClaudeCodeExecutor` this is equivalent to `kill()` — it terminates the process and resolves when it has exited.
+</ResponseField>
+
+## ClaudeCodeExecutor
+
+`ClaudeCodeExecutor` is the only built-in `Executor` implementation. It spawns the `claude` CLI in `--input-format stream-json` / `--output-format stream-json` mode with a persistent stdin pipe.
+
+```ts
+class ClaudeCodeExecutor implements Executor {
+  execute(options: ExecuteOptions): ExecuteResult
+}
+```
+
+### How it works
+
+<Steps>
+  <Step title="Spawn the process">
+    Calls `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --dangerously-skip-permissions --replay-user-messages` in `options.cwd`. If `resumeSessionId` is set, appends `--resume <id>`.
+  </Step>
+  <Step title="Write the initial prompt">
+    Serializes the prompt (and any attachments) as a NDJSON `user` message and writes it to stdin immediately after spawn.
+  </Step>
+  <Step title="Stream events">
+    Reads JSONL output from stdout, transforms raw Claude Code events into typed `AgentEvent` objects, and yields them from the `events` async iterable. The stream continues across multiple turns.
+  </Step>
+  <Step title="Accept steering messages">
+    Subsequent calls to `result.send(text)` write new `user` messages to stdin, continuing the conversation in the same process without a restart.
+  </Step>
+  <Step title="Timeout and cleanup">
+    A rolling timeout kills the process after the configured idle period. The timeout is reset on each `send()` call.
+  </Step>
+</Steps>
+
+### Attachment handling
+
+Images are inlined as base64 content blocks directly in the NDJSON message (via the Anthropic Messages API `image` content type). Non-image files are saved to `.bae-attachments/<random-id>-<filename>` in the workspace directory, and the path is appended to the text block. The `.bae-attachments/` directory is automatically added to `.gitignore`.
+
+### Environment isolation
+
+`ClaudeCodeExecutor` strips `CLAUDECODE` and `TELEGRAM_BOT_TOKEN` from the spawned process's environment to prevent nested session detection and avoid leaking credentials.
+
+## Code examples
+
+<CodeGroup>
+
+```ts Using ClaudeCodeExecutor directly
+import { ClaudeCodeExecutor } from "bae-bridge";
+
+const executor = new ClaudeCodeExecutor();
+
+const result = executor.execute({
+  prompt: "List all TypeScript files in this project.",
+  cwd: "/home/user/projects/my-app",
+  timeout: 120_000, // 2 minutes
+});
+
+// Wait for the session ID (available after first init event)
+const sessionId = await result.sessionId;
+console.log("Agent session:", sessionId);
+
+// Consume events
+for await (const event of result.events) {
+  if (event.kind === "text_delta") {
+    process.stdout.write(event.text);
+  } else if (event.kind === "tool_use") {
+    console.log("\n[Tool]", event.toolName);
+  } else if (event.kind === "result") {
+    console.log("\n[Done]", event.costUsd ? `$${event.costUsd.toFixed(4)}` : "");
+  } else if (event.kind === "error") {
+    console.error("[Error]", event.message);
+  }
+}
+```
+
+```ts Steering mid-conversation
+import { ClaudeCodeExecutor } from "bae-bridge";
+
+const executor = new ClaudeCodeExecutor();
+const result = executor.execute({
+  prompt: "Refactor the auth module.",
+  cwd: "/home/user/projects/my-app",
+});
+
+// Collect events from first turn
+for await (const event of result.events) {
+  if (event.kind === "result") break; // first turn complete
+  if (event.kind === "text_delta") process.stdout.write(event.text);
+}
+
+// Steer: send a follow-up without spawning a new process
+result.send?.("Also update the tests to match.");
+
+// Continue consuming
+for await (const event of result.events) {
+  if (event.kind === "text_delta") process.stdout.write(event.text);
+  if (event.kind === "result") break;
+}
+
+await result.kill();
+```
+
+```ts Resuming a previous session
+import { ClaudeCodeExecutor } from "bae-bridge";
+
+// First run — capture the session ID
+const executor = new ClaudeCodeExecutor();
+const first = executor.execute({
+  prompt: "Start implementing a rate limiter.",
+  cwd: "/home/user/projects/my-app",
+});
+
+const savedSessionId = await first.sessionId;
+for await (const event of first.events) {
+  if (event.kind === "result") break;
+}
+await first.kill();
+
+// Later — resume in a new process
+const resumed = executor.execute({
+  prompt: "Continue where you left off.",
+  cwd: "/home/user/projects/my-app",
+  resumeSessionId: savedSessionId,
+});
+
+for await (const event of resumed.events) {
+  if (event.kind === "text_delta") process.stdout.write(event.text);
+  if (event.kind === "result") break;
+}
+await resumed.kill();
+```
+
+</CodeGroup>
+
+<Warning>
+`ClaudeCodeExecutor` passes `--dangerously-skip-permissions` to the Claude CLI. The agent runs with full filesystem and shell access in `cwd`. Only run this in trusted environments with authorized users.
+</Warning>
